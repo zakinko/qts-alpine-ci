@@ -3,7 +3,7 @@
 # File Station extracts .rar with 7z, and the package of Alpine leaves RAR
 # out because of its license.  Take the package's recipe without DISABLE_RAR.
 set -eu; ver=26.06; rel=3.25-stable; d=${1:-${W:-/w}/7zs}
-aports=https://gitlab.alpinelinux.org/alpine/aports/-/raw/$rel
+aports=https://raw.githubusercontent.com/alpinelinux/aports/$rel
 mkdir -p $d; cd $d
 for r in main community; do wget -q -O APKBUILD $aports/$r/7zip/APKBUILD && break; done
 for p in flags musl; do wget -q -O 7-zip-$p.patch $aports/$r/7zip/7-zip-$p.patch; done

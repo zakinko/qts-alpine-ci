@@ -6,7 +6,7 @@
 set -eu
 W=${W:-/w}; top=$(pwd); d=${1:-$W/libs}
 [ -d "$top/patches/musl" ] || { echo "run it from the top of the repository" >&2; exit 1; }
-aports=https://gitlab.alpinelinux.org/alpine/aports/-/raw/3.25-stable/main/musl
+aports=https://raw.githubusercontent.com/alpinelinux/aports/3.25-stable/main/musl
 gc=61c9e5e
 rm -rf $d; mkdir -p $d/alpine; cd $d/alpine
 

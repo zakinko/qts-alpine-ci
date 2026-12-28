@@ -18,7 +18,7 @@ out=$(cd "$1" && pwd)
 shift
 [ $# -gt 0 ] || set -- packages trashat nscd streams_depot
 w=${WORK:-$(mktemp -d)}
-aports=https://gitlab.alpinelinux.org/alpine/aports/-/raw/3.25-stable
+aports=https://raw.githubusercontent.com/alpinelinux/aports/3.25-stable
 rpath=/usr/local/samba/lib:/lib/alpine/lib
 jobs=$(nproc)
 
