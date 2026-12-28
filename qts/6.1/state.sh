@@ -15,15 +15,19 @@ for p in /proc/[0-9]*; do
 done | head -n 60
 echo "== other programs"
 cat /proc/[0-9]*/comm 2> /dev/null | grep -v '/\|^kworker\|^card\|^scsi_' |
-    sort | uniq -c | awk '{ printf "%s%s ", $2, $1 > 1 ? "(" $1 ")" : "" }'
+    sort | uniq -c | awk '{ printf "%s%s ", $2, ($1 > 1 ? "(" $1 ")" : "") }'
 echo
 echo "== ports"
 awk '$4 == "0A" { print $2 }' /proc/net/tcp /proc/net/tcp6 | sed 's/.*://' |
     sort -u | while read -r port; do printf '%d ' "0x$port"; done
 echo
+echo "== network, 10.0.2.15 is what QEMU gives"
+ip -o -4 addr | awk '{ print $2, ($4 ~ /^10\.0\.2\.|^169\.254\.|^127\./ ? $4 : "another address") }'
+ip -4 route | awk '{ print ($1 == "default" ? "default" : "to a network"), $4, $5 }'
+iptables -S 2> /dev/null | grep -c DROP
 echo "== the web server from inside"
 for port in 80 8080 58080; do
-	curl -s -m 20 -o /dev/null -w "$port: %{http_code} after %{time_total} s\n" \
+	curl -s -m 20 -o /dev/null -w "$port: %{http_code}, %{size_download} bytes after %{time_total} s\n" \
 	    "http://127.0.0.1:$port/cgi-bin/quick/quick.cgi?todo=get_apply_status"
 done
 echo "== segfaults: $(dmesg | grep -c segfault)"

@@ -29,6 +29,8 @@ fail()
 	    grep -aviE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|([0-9]{1,3}\.){3}[0-9]|serial|s/n|hwsn|uuid' |
 	    tail -n 25 | cut -c 1-160
 	guest 120 < "$here/state.sh" || :
+	curl -s -m 20 -o /dev/null -w "from outside: %{http_code}, %{size_download} bytes, %{errormsg}\n" \
+	    "$U/quick/quick.cgi?todo=get_apply_status" || :
 	exit 1
 }
 
@@ -94,7 +96,7 @@ apply()
 
 answers()
 {
-	quick get_apply_status | grep -q .
+	quick get_apply_status
 }
 
 finished()
