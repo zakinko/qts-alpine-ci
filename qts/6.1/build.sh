@@ -47,7 +47,7 @@ initrd()
 }
 
 apk upgrade -q
-apk add -q bash binutils build-base cpio curl dosfstools e2fsprogs e2fsprogs-extra \
+apk add -q bash binutils build-base cpio curl dosfstools e2fsprogs e2fsprogs-extra grep \
     linux-headers libucontext mtools musl-obstack openssl patch patchelf python3 \
     sgdisk tar util-linux wget xz
 sh ci/wgetrc.sh

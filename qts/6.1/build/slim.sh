@@ -25,6 +25,9 @@ samba=`cd "$2" && pwd` || exit 1
 cd "$1" || exit 1
 [ -d lib/alpine/bin ] && [ -d lib/alpine/lib ] || die "no lib/alpine in $1"
 command -v readelf > /dev/null || die "no readelf"
+# without this option it finds nothing, and all that is in use would go
+grep -q --exclude-dir=alpine x /dev/null 2> /dev/null
+[ $? -eq 1 ] || die "no grep of GNU"
 list=`mktemp` || exit 1
 trap 'rm -f "$list"' EXIT
 

@@ -32,3 +32,10 @@ for port in 80 8080 58080; do
 done
 echo "== segfaults: $(dmesg | grep -c segfault)"
 dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\]: segfault.* in \([^ []*\).*/\1 \2/p' | sort | uniq -c
+echo "== links to programs that are not there"
+find /bin /sbin /usr/bin /usr/sbin /usr/local -type l 2> /dev/null |
+    while read -r l; do [ -e "$l" ] || echo "$l"; done | head -n 20
+echo "== what the network says"
+grep -hiE 'relocating|not found|no such|fail|cannot' /var/log/network/*log 2> /dev/null |
+    grep -viE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|serial|hwsn|uuid' |
+    grep -vE '([0-9]{1,3}\.){3}[0-9]' | cut -c 1-160 | sort | uniq -c | tail -n 20
