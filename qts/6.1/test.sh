@@ -28,6 +28,7 @@ fail()
 	tr -d '\r' < "$vm/console.log" | grep -a '^\[ *[0-9]' |
 	    grep -aviE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|([0-9]{1,3}\.){3}[0-9]|serial|s/n|hwsn|uuid' |
 	    tail -n 25 | cut -c 1-160
+	guest 120 < "$here/state.sh" || :
 	exit 1
 }
 
@@ -185,7 +186,7 @@ truncate -s 200G "$vm/d1.img" "$vm/d2.img"
 trap 'kill "$(cat "$vm/pid")" 2> /dev/null || :' EXIT
 
 boot
-until_ok 2400 "the page of the setup" answers
+until_ok 1000 "the page of the setup" answers
 setup
 until_ok 3000 "the setup is finished" finished
 services

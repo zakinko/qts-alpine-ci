@@ -1,0 +1,216 @@
+--- a/src/internal/pthread_impl.h
++++ b/src/internal/pthread_impl.h
+@@ -186,6 +186,8 @@
+ hidden void __tl_lock(void);
+ hidden void __tl_unlock(void);
+ hidden void __tl_sync(pthread_t);
++hidden int __tl_state(pthread_t);
++hidden int __tl_forget(pthread_t);
+ 
+ extern hidden volatile int __thread_list_lock;
+ 
+--- a/src/thread/pthread_create.c
++++ b/src/thread/pthread_create.c
+@@ -51,6 +51,64 @@
+ 	if (tl_lock_waiters) __wake(&__thread_list_lock, 1, 0);
+ }
+ 
++/* Threads that have ended and are not joined yet.  Their memory is still
++ * there, and so is that of the threads in the list of the running ones.  Any
++ * other pthread_t is of a thread whose lifetime is over. */
++static struct pthread *ended;
++
++static int known(pthread_t t)
++{
++	pthread_t self = __pthread_self(), p = self;
++
++	do if (p == t) return 1;
++	while ((p = p->next) != self);
++	for (p = ended; p; p = p->next)
++		if (p == t) return 1;
++	return 0;
++}
++
++/* The detach state of a thread, or -1 without a look at its memory if there
++ * is no such thread any more.  This is AS-safe and async-cancel-safe, as
++ * pthread_kill and pthread_cancel have to be: like __pthread_exit it blocks
++ * the application signals only, for __synccall waits for its own with the
++ * lock held. */
++int __tl_state(pthread_t t)
++{
++	pthread_t self = __pthread_self();
++	int state, cs = self->canceldisable;
++	sigset_t set;
++
++	self->canceldisable = PTHREAD_CANCEL_DISABLE;
++	__block_app_sigs(&set);
++	__tl_lock();
++	state = known(t) ? t->detach_state : -1;
++	__tl_unlock();
++	__restore_sigs(&set);
++	self->canceldisable = cs;
++	if (self->cancelasync) __pthread_testcancel();
++	return state;
++}
++
++/* Take a thread that has ended out of the list.  The one that gets 1 has to
++ * free it.  The lock also waits until the thread is off its stack. */
++int __tl_forget(pthread_t t)
++{
++	struct pthread *p;
++	sigset_t set;
++
++	__block_app_sigs(&set);
++	__tl_lock();
++	for (p = ended; p && p != t; p = p->next);
++	if (p) {
++		if (p->next) p->next->prev = p->prev;
++		if (p->prev) p->prev->next = p->next;
++		else ended = p->next;
++	}
++	__tl_unlock();
++	__restore_sigs(&set);
++	return !!p;
++}
++
+ _Noreturn void __pthread_exit(void *result)
+ {
+ 	pthread_t self = __pthread_self();
+@@ -151,6 +209,14 @@
+ 	self->next->prev = self->prev;
+ 	self->prev->next = self->next;
+ 	self->prev = self->next = self;
++
++	/* A joinable one stays known until it is joined. */
++	if (state!=DT_DETACHED) {
++		self->prev = 0;
++		self->next = ended;
++		if (ended) ended->prev = self;
++		ended = self;
++	}
+ 
+ 	if (state==DT_DETACHED && self->map_base) {
+ 		/* Detached threads must block even implementation-internal
+--- a/src/thread/pthread_join.c
++++ b/src/thread/pthread_join.c
+@@ -2,15 +2,29 @@
+ #include "pthread_impl.h"
+ #include <sys/mman.h>
+ 
+-static void dummy1(pthread_t t)
++static int dummy1(pthread_t t)
+ {
++	return -1;
+ }
+-weak_alias(dummy1, __tl_sync);
++weak_alias(dummy1, __tl_state);
+ 
++static int dummy2(pthread_t t)
++{
++	return 0;
++}
++weak_alias(dummy2, __tl_forget);
++
+ static int __pthread_timedjoin_np(pthread_t t, void **res, const struct timespec *at)
+ {
+ 	int state, cs, r = 0;
+ 	__pthread_testcancel();
++	/* POSIX recommends these errors to a program that joins twice, joins
++	 * a detached thread or joins itself.  A thread that is joined has no
++	 * memory left to look at. */
++	state = __tl_state(t);
++	if (state < 0) return ESRCH;
++	if (state >= DT_DETACHED) return EINVAL;
++	if (t == __pthread_self()) return EDEADLK;
+ 	__pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
+ 	if (cs == PTHREAD_CANCEL_ENABLE) __pthread_setcancelstate(cs, 0);
+ 	while ((state = t->detach_state) && r != ETIMEDOUT && r != EINVAL) {
+@@ -19,7 +33,10 @@
+ 	}
+ 	__pthread_setcancelstate(cs, 0);
+ 	if (r == ETIMEDOUT || r == EINVAL) return r;
+-	__tl_sync(t);
++	__pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
++	state = __tl_forget(t);
++	__pthread_setcancelstate(cs, 0);
++	if (!state) return ESRCH;
+ 	if (res) *res = t->result;
+ 	if (t->map_base) __munmap(t->map_base, t->map_size);
+ 	return 0;
+@@ -32,7 +49,7 @@
+ 
+ static int __pthread_tryjoin_np(pthread_t t, void **res)
+ {
+-	return t->detach_state==DT_JOINABLE ? EBUSY : __pthread_join(t, res);
++	return __tl_state(t)==DT_JOINABLE ? EBUSY : __pthread_join(t, res);
+ }
+ 
+ weak_alias(__pthread_tryjoin_np, pthread_tryjoin_np);
+--- a/src/thread/pthread_detach.c
++++ b/src/thread/pthread_detach.c
+@@ -1,10 +1,19 @@
+ #include "pthread_impl.h"
+ #include <threads.h>
+ 
++static int dummy(pthread_t t)
++{
++	return -1;
++}
++weak_alias(dummy, __tl_state);
++
+ static int __pthread_detach(pthread_t t)
+ {
+-	/* If the cas fails, detach state is either already-detached
+-	 * or exiting/exited, and pthread_join will trap or cleanup. */
++	int state = __tl_state(t);
++	if (state < 0) return ESRCH;
++	if (state >= DT_DETACHED) return EINVAL;
++	/* If the cas fails, detach state is either exiting/exited,
++	 * and pthread_join will cleanup. */
+ 	if (a_cas(&t->detach_state, DT_JOINABLE, DT_DETACHED) != DT_JOINABLE) {
+ 		int cs;
+ 		__pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
+--- a/src/thread/pthread_kill.c
++++ b/src/thread/pthread_kill.c
+@@ -1,10 +1,18 @@
+ #include "pthread_impl.h"
+ #include "lock.h"
+ 
++static int dummy(pthread_t t)
++{
++	return t == __pthread_self() ? DT_JOINABLE : -1;
++}
++weak_alias(dummy, __tl_state);
++
+ int pthread_kill(pthread_t t, int sig)
+ {
+ 	int r;
+ 	sigset_t set;
++	/* POSIX recommends ESRCH when the lifetime of the thread is over. */
++	if (__tl_state(t) < 0) return ESRCH;
+ 	/* Block not just app signals, but internal ones too, since
+ 	 * pthread_kill is used to implement pthread_cancel, which
+ 	 * must be async-cancel-safe. */
+--- a/src/thread/pthread_cancel.c
++++ b/src/thread/pthread_cancel.c
+@@ -89,6 +89,12 @@
+ 	__libc_sigaction(SIGCANCEL, &sa, 0);
+ }
+ 
++static int dummy(pthread_t t)
++{
++	return t == __pthread_self() ? DT_JOINABLE : -1;
++}
++weak_alias(dummy, __tl_state);
++
+ int pthread_cancel(pthread_t t)
+ {
+ 	static int init;
+@@ -96,6 +102,7 @@
+ 		init_cancellation();
+ 		init = 1;
+ 	}
++	if (__tl_state(t) < 0) return ESRCH;
+ 	a_store(&t->cancel, 1);
+ 	if (t == pthread_self()) {
+ 		if (t->canceldisable == PTHREAD_CANCEL_ENABLE && t->cancelasync)

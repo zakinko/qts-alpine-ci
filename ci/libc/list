@@ -5,6 +5,7 @@ gcompat/resinit.c -lresolv
 gcompat/sig.c
 gcompat/t23.c
 gcompat/t34.c
+gcompat/t35.c -lpthread
 # free_sized is newer than the glibc of Debian 13
 security/m1.c -lpthread -Dfree_sized(p,n)=free(p) -Dfree_aligned_sized(p,a,n)=free(p)
 security/n1.c -lpthread

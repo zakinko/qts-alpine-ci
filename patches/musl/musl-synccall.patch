@@ -1,0 +1,54 @@
+--- a/src/thread/pthread_create.c
++++ b/src/thread/pthread_create.c
+@@ -87,19 +87,22 @@
+ 	 * its kernel tid is controlled by killlock. For detached threads,
+ 	 * any use past this point would have undefined behavior, but for
+ 	 * joinable threads it's a valid usage that must be handled.
+-	 * Signals must be blocked since pthread_kill must be AS-safe. */
++	 * Signals must be blocked since pthread_kill must be AS-safe.
++	 *
++	 * The thread list lock must be AS-safe, and thus depends on
++	 * application signals being blocked above.  It comes before the
++	 * killlock: __synccall holds it and waits for every thread, and
++	 * one in pthread_kill has all signals blocked while it waits for
++	 * our killlock. */
++	__tl_lock();
+ 	LOCK(self->killlock);
+ 
+-	/* The thread list lock must be AS-safe, and thus depends on
+-	 * application signals being blocked above. */
+-	__tl_lock();
+-
+ 	/* If this is the only thread in the list, don't proceed with
+ 	 * termination of the thread, but restore the previous lock and
+ 	 * signal state to prepare for exit to call atexit handlers. */
+ 	if (self->next == self) {
+-		__tl_unlock();
+ 		UNLOCK(self->killlock);
++		__tl_unlock();
+ 		self->detach_state = state;
+ 		__restore_sigs(&set);
+ 		exit(0);
+--- a/src/thread/synccall.c
++++ b/src/thread/synccall.c
+@@ -23,6 +23,12 @@
+ 
+ 	int old_errno = errno;
+ 
++	/* sem_wait is a cancellation point.  A thread that has been
++	 * cancelled but did not act on it yet would exit here, and the
++	 * caller would wait for it with the thread list locked. */
++	int cs;
++	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
++
+ 	/* Inform caller we have received signal and wait for
+ 	 * the caller to let us make the callback. */
+ 	sem_post(&caller_sem);
+@@ -38,6 +44,7 @@
+ 	/* Inform caller we are returning and state is destroyable. */
+ 	sem_post(&caller_sem);
+ 
++	pthread_setcancelstate(cs, 0);
+ 	errno = old_errno;
+ }
+ 
