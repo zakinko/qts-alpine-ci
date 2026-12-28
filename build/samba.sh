@@ -40,9 +40,9 @@ elves()
 # copy NAME DIR: a program out of the packages of Samba, when they have it
 copy()
 {
-	for d in bin sbin libexec libexec/samba lib/samba; do
-		[ -f "alp/usr/$d/$1" ] || continue
-		cp -L "alp/usr/$d/$1" "$2/"
+	for from in bin sbin libexec libexec/samba lib/samba; do
+		[ -f "alp/usr/$from/$1" ] || continue
+		cp -L "alp/usr/$from/$1" "$2/"
 		return
 	done
 	echo "samba.sh: Alpine has no $1, which QTS has"
