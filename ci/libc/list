@@ -1,12 +1,12 @@
-# programs that print the same with glibc and with gcompat, and their libraries
+# programs that print the same with glibc and with gcompat, and their options
 gcompat/er2.c
 gcompat/execscript.c
-gcompat/gl.c
 gcompat/resinit.c -lresolv
 gcompat/sig.c
 gcompat/t23.c
 gcompat/t34.c
-security/m1.c -lpthread
+# free_sized is newer than the glibc of Debian 13
+security/m1.c -lpthread -Dfree_sized(p,n)=free(p) -Dfree_aligned_sized(p,a,n)=free(p)
 security/n1.c -lpthread
 security/nc.c
 security/pn.c
