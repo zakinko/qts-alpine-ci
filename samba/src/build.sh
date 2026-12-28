@@ -96,7 +96,7 @@ nscd()
 	    --localstatedir=/var
 	log nscd make -j"$jobs"
 	mkdir -p "$out/tree/usr/sbin"
-	strip -o "$out/tree/usr/sbin/nscd" nscd
+	strip -o "$out/tree/usr/sbin/nscd" obj/nscd
 	chmod 755 "$out/tree/usr/sbin/nscd"
 }
 
