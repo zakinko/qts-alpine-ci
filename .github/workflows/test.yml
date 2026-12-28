@@ -23,7 +23,7 @@ jobs:
       MODEL: ${{ inputs.model }}
       W: /home/runner/w
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: key of the programs
@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p "$W"
           [ ! -f "ci/$MODEL/programs.sh" ] || echo "key=$(sh ci/key.sh "$MODEL")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: cache
         if: steps.key.outputs.key
         with:
@@ -42,7 +42,7 @@ jobs:
         run: |
           sh ci/alpine.sh "$W" sh "ci/$MODEL/programs.sh"
           sudo chown -R "$(id -u):$(id -g)" "$W/programs"
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.key.outputs.key && steps.cache.outputs.cache-hit != 'true'
         with:
           path: /home/runner/w/programs
