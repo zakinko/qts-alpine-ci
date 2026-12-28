@@ -9,33 +9,49 @@ together on the runner and throws it away with the runner. The key that signs
 the boot files is made in the run and goes the same way. There are no images to
 download here.
 
-## Running it
+## Three parts
 
-Actions, "test", "Run workflow", and a model:
+What a run needs is put together from three places, and nothing is in two of them:
 
-| Model | What a run does |
+| Where | What |
 |---|---|
-| `x53b` | QTS 6 for the TS-x53B: build, first setup, https, SMB, NFS, signatures, second start |
-| `ts459` | opens the official firmware |
-| `ts439` | opens the official firmware |
+| here, outside `qts` | the same for every NAS: musl, gcompat, opening a firmware, the tests of the libraries |
+| here, `qts/VERSION` | for one version of QTS, on any architecture: which programs are replaced and by what, Samba, OpenSSL, the settings, the build and the test |
+| `MODEL` in the repository of its architecture | for one NAS: the version of QTS, the address and sum of the firmware, the files of the board, the virtual machine |
 
-"libraries" needs no file of QNAP. It builds musl, gcompat and the other programs,
-runs `tests` with them and with the glibc of Debian, and compares the two.
+The repositories for the architectures are
+[x86_64](https://github.com/zakinko/qnap-x86_64-qts),
+[x86](https://github.com/zakinko/qnap-x86-qts),
+[armel](https://github.com/zakinko/qnap-armel-qts) and
+[armv7](https://github.com/zakinko/qnap-armv7-qts).
+`ci/src.sh` lays the three over each other. A version without a `build.sh` has its
+firmware opened and its sums checked, and the run says that there is no test yet.
 
-## Files
+## What runs when
 
-	build, compat, patches, samba, wrappers    how the image is made
-	tests            programs for musl and gcompat
-	ci/libc          runs them
-	ci/MODEL         for each model:
-	    firmware     names, sha256 and addresses of the official files
-	    programs.sh  what is built from source; it is kept in a cache
-	    sources      the files programs.sh depends on
-	    build.sh     makes the image from the firmware and the programs
-	    test.sh      starts it and tests it
+| Workflow | When | What |
+|---|---|---|
+| "libraries" here | a push, once a week | musl and gcompat against the glibc of Debian; no file of QNAP |
+| "all" here | a push | the test of every model the change is for: those with that QTS for a change in `qts/VERSION`, all of them otherwise |
+| "MODEL" in its repository | a push that changes the model, once a week | the test of the model |
 
-`programs.sh`, `sources` and `test.sh` may be missing. The scripts `programs.sh` and
-`build.sh` run in a container of Alpine, with the directory of the work as `/w`.
+The weekly run takes the newest firmware that QNAP offers with the same major
+version, and the packages of Alpine as they are that day. If nothing has changed
+since it passed, it stops there and says so.
+
+## Adding a model or a version
+
+	MODEL/qts           the version of QTS: 6.1, 4.2.6
+	MODEL/firmware      NAME SHA256 URL ID, one line for each file; ID is the
+	                    model_id of the page for downloads of QNAP
+	MODEL/model         shell functions and names for the scripts of the version
+
+	qts/VERSION/build.sh      /w/fw and /w/programs in, /w/vm out; in Alpine, as root
+	qts/VERSION/test.sh       DIR: starts DIR/vm and tests it; on the runner
+	qts/VERSION/programs.sh   what else is built from source, into /w/programs
+	qts/VERSION/sources       the files programs.sh depends on
+	qts/VERSION/packages.sh   prints the packages of Alpine that go in
+	qts/VERSION/DIR           goes over DIR of the common part
 
 The files are copied from another repository; changes made here get lost.
 

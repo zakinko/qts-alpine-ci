@@ -1,0 +1,3 @@
+build/7z.sh
+samba/src
+ci/qts/programs.sh

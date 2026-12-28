@@ -3,28 +3,16 @@
 # build.sh: the boot disk and the initrd for the VM, into /w/vm
 #
 # In Alpine, by ci/alpine.sh.  Takes /w/fw of fetch.sh and /w/programs of
-# programs.sh.  All of it is of QNAP or has files of QNAP in it.
+# ci/programs.sh.  All of it is of QNAP or has files of QNAP in it.
 
 set -eu
 export W=/w
 vm=$W/vm
-model=model_QY472_QY580_15_11.conf	# TS-453Be
+. ci/model/model
 
 step()
 {
 	echo "== $(date +%T) $*"
-}
-
-# the files of the board, which the firmware for the TS-x53D does not have
-board()
-{
-	python3 -I build/unpack.py $W/fw/x53b.zip $W/x53b
-	mkdir -p $W/board
-	lzma -dc $W/x53b/initrd.boot | (cd $W/board && cpio -idm --quiet \
-	    'etc/model_QY47*' 'etc/hal_util_QY47*' \
-	    './etc/model_QY47*' './etc/hal_util_QY47*')
-	rm -rf $W/x53b $W/fw/x53b.zip
-	[ -s "$W/board/etc/$model" ]
 }
 
 # The key is only for this run.
@@ -62,10 +50,9 @@ apk upgrade -q
 apk add -q bash binutils build-base cpio curl dosfstools e2fsprogs e2fsprogs-extra \
     linux-headers libucontext mtools musl-obstack openssl patch patchelf python3 \
     sgdisk tar util-linux wget xz
-# a server that is busy is asked again; the wget of busybox does not do that
-printf 'tries = 6\nwaitretry = 20\nretry_on_http_error = 429,500,502,503,504\n' >> /etc/wgetrc
+sh ci/wgetrc.sh
 umask 022
-# samba/install.sh takes what programs.sh has built from its own directory
+# samba/install.sh takes what ci/programs.sh has built from its own directory
 cp -r /src $W/src
 cp -r $W/programs/samba/. $W/src/samba/
 cd $W/src
@@ -76,7 +63,7 @@ cp $W/programs/ldmusl.new $W/programs/new3.so $W/
 step "open the firmware"
 python3 -I build/unpack.py $W/fw/x53d.zip $W/hb
 rm $W/fw/x53d.zip
-board
+board $W/board
 step "tree"
 sh build/tree.sh
 sh build/compat.sh $W/qb $W/programs/7z
@@ -89,7 +76,7 @@ sh build/mkimg.sh
 step "finish"
 sh build/extra.sh > /dev/null
 key
-sh build/finish.sh -k $W/key -t "$W/board/etc/$model" $W/n/boot $W/out
+sh build/finish.sh -k $W/key -t "$W/board/etc/$conf" $W/n/boot $W/out
 step "disk"
 sh build/mkdisk.sh $W/out emmc.gz
 mkdir -p $vm

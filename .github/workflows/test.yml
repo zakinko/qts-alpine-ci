@@ -1,62 +1,152 @@
 name: test
+# Build and test one model.  The workflows of the models call it, and all.yml.
+#
 # The firmware of QNAP, what is in it and the image made from it stay on the
 # runner: nothing of it goes into an artifact, a cache or the log.  The cache
-# has only what programs.sh builds from source.
-run-name: test ${{ inputs.model }}
+# has only what programs.sh builds from source, and the artifact is a hash.
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       model:
-        type: choice
-        options: [x53b, ts459, ts439]
-        default: x53b
+        type: string
+        required: true
+      repository:
+        description: where the directory of the model is
+        type: string
+        default: ${{ github.repository }}
+      common:
+        description: the commit of qts-alpine-ci
+        type: string
+        default: main
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.model }}
+  group: test-${{ inputs.model }}
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  MODEL: ${{ inputs.model }}
+  W: /home/runner/w
+  SRC: /home/runner/src
 jobs:
-  test:
+  programs:
+    # needs nothing of QNAP but, once a week, the list of its firmware
+    name: ${{ inputs.model }}, what is built from source
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    env:
-      MODEL: ${{ inputs.model }}
-      W: /home/runner/w
+    timeout-minutes: 15
+    outputs:
+      firmware: ${{ steps.firmware.outputs.list }}
+      key: ${{ steps.key.outputs.key }}
+      state: ${{ steps.state.outputs.state }}
+      passed: ${{ steps.state.outputs.passed }}
+      what: ${{ steps.key.outputs.what }}
     steps:
-      - uses: actions/checkout@v7
+      - &common
+        uses: actions/checkout@v7
         with:
+          repository: zakinko/qts-alpine-ci
+          ref: ${{ inputs.common }}
+          path: common
           persist-credentials: false
-      - name: key of the programs
-        id: key
+      - &models
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository }}
+          path: models
+          persist-credentials: false
+      - &source
+        name: put the files together
         run: |
           mkdir -p "$W"
-          [ ! -f "ci/$MODEL/programs.sh" ] || echo "key=$(sh ci/key.sh "$MODEL")" >> "$GITHUB_OUTPUT"
+          sh common/ci/src.sh common "$SRC" "models/$MODEL"
+      - name: names
+        id: key
+        run: |
+          cd "$SRC"
+          what='opens the firmware, there is no test yet'
+          if [ -f ci/qts/test.sh ]; then
+            what='build and test'
+            echo "key=$(cat ci/model/qts)-$(sh ci/key.sh)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "what=$what" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: cache
         if: steps.key.outputs.key
         with:
           path: /home/runner/w/programs
-          key: ${{ inputs.model }}-${{ steps.key.outputs.key }}
+          key: ${{ steps.key.outputs.key }}
       - name: programs
         if: steps.key.outputs.key && steps.cache.outputs.cache-hit != 'true'
         run: |
-          sh ci/alpine.sh "$W" sh "ci/$MODEL/programs.sh"
+          sh "$SRC/ci/alpine.sh" "$W" sh ci/programs.sh
           sudo chown -R "$(id -u):$(id -g)" "$W/programs"
       - uses: actions/cache/save@v6
         if: steps.key.outputs.key && steps.cache.outputs.cache-hit != 'true'
         with:
           path: /home/runner/w/programs
-          key: ${{ inputs.model }}-${{ steps.key.outputs.key }}
-      - name: firmware
-        run: sh ci/fetch.sh "$MODEL" "$W/fw"
-      - name: build
-        run: sh ci/alpine.sh "$W" sh "ci/$MODEL/build.sh"
-      - name: test
+          key: ${{ steps.key.outputs.key }}
+      - name: firmware to take
+        id: firmware
         run: |
-          [ -f "ci/$MODEL/test.sh" ] || { echo "no test yet"; exit 0; }
-          if [ "$MODEL" = x53b ]; then
-            sudo apt-get update -q > /dev/null
-            sudo apt-get install -qy --no-install-recommends ovmf qemu-system-x86 smbclient > /dev/null
-            sudo chmod 666 /dev/kvm
+          cp "$SRC/ci/model/firmware" "$W/firmware"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            if python3 -I "$SRC/ci/newest.py" "$SRC/ci/model/firmware" > "$W/new"; then
+              cp "$W/new" "$W/firmware"
+            else
+              echo "::warning::the list of QNAP has not been read, taking the known firmware"
+            fi
           fi
-          sh "ci/$MODEL/test.sh" "$W"
+          { echo 'list<<END'; cat "$W/firmware"; echo END; } >> "$GITHUB_OUTPUT"
+      - name: has this passed before
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh "$SRC/ci/alpine.sh" "$W" sh ci/state.sh
+          state=$(cat "$W/state")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          [ "$GITHUB_EVENT_NAME" = schedule ] || exit 0
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$MODEL-$state" \
+              -q '[.artifacts[] | select(.expired | not)] | length') || n=0
+          [ "$n" = 0 ] && exit 0
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+          echo "Not run: it has passed with the same files, firmware and packages." >> "$GITHUB_STEP_SUMMARY"
+  qts:
+    name: ${{ inputs.model }}, ${{ needs.programs.outputs.what }}
+    needs: programs
+    if: needs.programs.outputs.passed != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - *common
+      - *models
+      - *source
+      - uses: actions/cache/restore@v6
+        if: needs.programs.outputs.key
+        with:
+          path: /home/runner/w/programs
+          key: ${{ needs.programs.outputs.key }}
+          fail-on-cache-miss: true
+      - name: firmware
+        env:
+          LIST: ${{ needs.programs.outputs.firmware }}
+        run: |
+          printf '%s\n' "$LIST" > "$W/firmware"
+          sh "$SRC/ci/fetch.sh" "$W/firmware" "$W/fw"
+      - name: open the firmware
+        if: ${{ !needs.programs.outputs.key }}
+        run: |
+          sh "$SRC/ci/alpine.sh" "$W" sh ci/open.sh
+          echo "The firmware has been opened. There is no test for this model yet." >> "$GITHUB_STEP_SUMMARY"
+      - name: build
+        if: needs.programs.outputs.key
+        run: sh "$SRC/ci/alpine.sh" "$W" sh ci/qts/build.sh
+      - name: test
+        if: needs.programs.outputs.key
+        run: sh "$SRC/ci/qts/test.sh" "$W"
+      - name: remember that it has passed
+        run: echo "${{ needs.programs.outputs.state }}" > passed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: passed-${{ inputs.model }}-${{ needs.programs.outputs.state }}
+          path: passed
+          overwrite: true

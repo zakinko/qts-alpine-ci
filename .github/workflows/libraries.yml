@@ -1,7 +1,12 @@
 name: libraries
-# musl, gcompat and the programs that are built from source, and the scripts.
+# musl and gcompat, which every QTS gets, and the scripts.
 # Nothing of QNAP is downloaded here.
 on:
+  push:
+    branches: [main]
+    paths: [build/libs.sh, ci/**, patches/**, tests/**, '**.sh', '**.py', .github/workflows/libraries.yml]
+  schedule:
+    - cron: '7 17 * * 6'
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}
@@ -38,21 +43,21 @@ jobs:
         id: key
         run: |
           mkdir -p "$W"
-          echo "key=$(sh ci/key.sh x53b)" >> "$GITHUB_OUTPUT"
+          echo "key=$(sh ci/key.sh)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: cache
         with:
           path: /home/runner/w/programs
-          key: x53b-${{ steps.key.outputs.key }}
+          key: libraries-${{ steps.key.outputs.key }}
       - name: programs
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          sh ci/alpine.sh "$W" sh ci/x53b/programs.sh
+          sh ci/alpine.sh "$W" sh ci/programs.sh
           sudo chown -R "$(id -u):$(id -g)" "$W/programs"
       - uses: actions/cache/save@v6
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: /home/runner/w/programs
-          key: x53b-${{ steps.key.outputs.key }}
+          key: libraries-${{ steps.key.outputs.key }}
       - name: test
         run: sh ci/libc/test.sh "$W"

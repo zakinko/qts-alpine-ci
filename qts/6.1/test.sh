@@ -2,8 +2,8 @@
 #
 # test.sh W: start W/vm, set it up and test it
 #
-# On the runner, with KVM.  QTS sees the boot disk and the two disks where the
-# TS-453Be has them.  It is started twice: the first time it is set up, the
+# On the runner, with KVM.  QTS sees the boot disk and two disks where the NAS
+# of ci/model has them.  It is started twice: the first time it is set up, the
 # second time it has to come up with what was set.
 
 set -eu
@@ -13,6 +13,7 @@ vm=$W/vm
 http=18080 https=18443 smb=18445 serial=18191
 U=http://127.0.0.1:$http/cgi-bin
 start=$(date +%s)
+. "$here/../model/model"
 
 say()
 {
@@ -57,13 +58,12 @@ disk()
 
 boot()
 {
-	qemu-system-x86_64 -name x53b -machine q35,accel=kvm -cpu host -smp 4 \
-	    -m 3072 -display none -no-reboot -bios /usr/share/ovmf/OVMF.fd \
+	# shellcheck disable=SC2046
+	qemu-system-x86_64 $(machine) -display none -no-reboot \
 	    -kernel "$vm/bzImage" -initrd "$vm/initrd" \
 	    -append console=ttyS0,115200 \
-	    -device sdhci-pci,id=sd,addr=0x1c \
 	    -drive "id=e,file=$vm/emmc.img,format=raw,if=none,cache=unsafe" \
-	    -device sd-card,drive=e -device ich9-ahci,id=s,addr=0x12 \
+	    -device sd-card,drive=e \
 	    -drive "$(disk 1)" -device ide-hd,drive=d1,bus=s.0 \
 	    -drive "$(disk 2)" -device ide-hd,drive=d2,bus=s.1 \
 	    -netdev user,id=n,hostfwd=tcp:127.0.0.1:$http-:8080,hostfwd=tcp:127.0.0.1:$https-:443,hostfwd=tcp:127.0.0.1:$smb-:445 \
@@ -175,6 +175,10 @@ booted()
 	grep -aq 'boot finished' "$vm/console.log"
 }
 
+sudo apt-get update -q > /dev/null
+sudo apt-get install -qy --no-install-recommends ovmf qemu-system-x86 \
+    smbclient > /dev/null
+sudo chmod 666 /dev/kvm
 password=$(openssl rand -hex 9)
 head -c 20000000 /dev/urandom > "$vm/data"
 truncate -s 200G "$vm/d1.img" "$vm/d2.img"

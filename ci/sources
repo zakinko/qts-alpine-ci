@@ -1,5 +1,4 @@
 build/libs.sh
-build/7z.sh
 patches/musl
 patches/gcompat
-samba/src
+ci/programs.sh

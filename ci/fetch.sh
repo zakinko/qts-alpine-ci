@@ -1,16 +1,22 @@
 #!/bin/sh
 #
-# fetch.sh MODEL DIR: the official firmware of MODEL, from QNAP
+# fetch.sh LIST DIR: the official firmware, from QNAP
 #
-# ci/MODEL/firmware has a line "NAME SHA256 URL" for each file.  Nothing of it
+# LIST has a line "NAME SUM URL MODEL_ID" for each file.  SUM is a sha256, or the
+# MD5 that QNAP gives when newest.py has found the file.  Nothing of the files
 # may leave the machine: no artifact, no cache, and no contents in the log.
 
 set -eu
-[ $# -eq 2 ] || { echo "usage: $0 MODEL DIR" >&2; exit 1; }
-list=$(dirname "$0")/$1/firmware
+[ $# -eq 2 ] || { echo "usage: $0 LIST DIR" >&2; exit 1; }
 mkdir -p "$2"
-while read -r name sum url; do
-	curl -sSf -m 900 -o "$2/$name.zip" "$url"
-	echo "$sum  $2/$name.zip" | sha256sum -c - > /dev/null
-	echo "$name: $(stat -c %s "$2/$name.zip") bytes, the sum is right"
-done < "$list"
+while read -r name sum url id; do
+	f=$2/$name.zip
+	curl -sSf -m 900 -o "$f" "$url"
+	case ${#sum} in
+	64) tool=sha256sum ;;
+	32) tool=md5sum ;;
+	*) echo "$name: this is no sum: $sum" >&2; exit 1 ;;
+	esac
+	echo "$sum  $f" | $tool -c - > /dev/null
+	echo "$name: ${url##*/}, $(stat -c %s "$f") bytes, the $tool is right"
+done < "$1"

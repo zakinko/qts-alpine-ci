@@ -1,0 +1,40 @@
+name: all
+# After a change here: the tests of every model that it is for.  A change below
+# qts/VERSION is for the models with that QTS, any other for all of them.
+on:
+  push:
+    branches: [main]
+    paths: [build/**, ci/**, patches/**, qts/**, .github/workflows/test.yml, .github/workflows/all.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: list
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          list=$(sh ci/changed.sh "$BEFORE" "$GITHUB_SHA")
+          echo "$list"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+  test:
+    needs: models
+    if: needs.models.outputs.list != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.models.outputs.list) }}
+    uses: ./.github/workflows/test.yml
+    with:
+      model: ${{ matrix.model }}
+      repository: ${{ matrix.repository }}
+      common: ${{ github.sha }}
