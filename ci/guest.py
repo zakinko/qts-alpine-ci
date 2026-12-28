@@ -4,7 +4,7 @@
 # serial port
 #
 # Prints what the script prints and exits with its status, or with 124 when it
-# takes longer.  The script goes over in base64, one line at a time, and is not
+# takes longer, after what it has printed so far.  The script goes over in base64, one line at a time, and is not
 # printed: it may have the password of the test in it.
 
 import base64
@@ -43,6 +43,7 @@ class Console:
             if not more:
                 sys.exit('guest.py: the console is closed')
             self.data += more
+        sys.stdout.write(self.data.decode('utf-8', 'replace').replace('\r', ''))
         print('guest.py: no answer in time', file=sys.stderr)
         sys.exit(124)
 

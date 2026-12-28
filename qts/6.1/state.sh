@@ -32,10 +32,23 @@ for port in 80 8080 58080; do
 done
 echo "== segfaults: $(dmesg | grep -c segfault)"
 dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\]: segfault.* in \([^ []*\).*/\1 \2/p' | sort | uniq -c
-echo "== links to programs that are not there"
-find /bin /sbin /usr/bin /usr/sbin /usr/local -type l 2> /dev/null |
-    while read -r l; do [ -e "$l" ] || echo "$l"; done | head -n 20
+echo "== disks"
+awk 'NR > 2 { print $4, $3 }' /proc/partitions | grep -v '^ram\|^loop' | head -n 30
+grep '^md' /proc/mdstat | cut -c 1-80
+awk '$1 !~ /^(proc|sysfs|cgroup|none)/ { print $1, $2, $3 }' /proc/mounts | head -n 30
+echo "boot disk: $(timeout 20 /sbin/hal_app --get_boot_pd port_id=0)"
+dmesg | grep -iE 'mmc|sdhci|ata[0-9]+: |sd [0-9]|md/raid|ext4-fs' |
+    grep -viE 'serial|s/n' | cut -c 1-130 | head -n 30
+echo "== packages"
+ls -d /mnt/HDA_ROOT /mnt/HDA_ROOT/update_pkg 2>&1
+echo "$(ls /mnt/HDA_ROOT/update_pkg/ 2> /dev/null | wc -l) files, installed:" \
+    $(ls /mnt/ext/opt 2> /dev/null)
+f=/mnt/HDA_ROOT/update_pkg/Python.tgz
+timeout 30 /etc/init.d/cs_fw_verify.sh verify_tgz $f > /dev/null 2>&1
+echo "the signature of Python.tgz: $?"
+timeout 20 /mnt/ext/opt/Python/bin/python -c 'import ssl, socket; print(1)' 2>&1 | tail -n 3
+timeout 20 /usr/sbin/dhclient --version 2>&1 | tail -n 3
 echo "== what the network says"
-grep -hiE 'relocating|not found|no such|fail|cannot' /var/log/network/*log 2> /dev/null |
+timeout 20 grep -hiE 'relocating|not found|no such|fail|cannot' /var/log/network/*log 2> /dev/null |
     grep -viE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|serial|hwsn|uuid' |
     grep -vE '([0-9]{1,3}\.){3}[0-9]' | cut -c 1-160 | sort | uniq -c | tail -n 20
