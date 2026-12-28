@@ -4,8 +4,9 @@
 # serial port
 #
 # Prints what the script prints and exits with its status, or with 124 when it
-# takes longer, after what it has printed so far.  The script goes over in base64, one line at a time, and is not
-# printed: it may have the password of the test in it.
+# takes longer, after what it has printed so far.  The script goes over in
+# base64, one line at a time, and is not printed: it may have the password of
+# the test in it.
 
 import base64
 import os
