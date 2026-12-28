@@ -1,0 +1,55 @@
+--- a/src/include/stdio.h	2026-12-27 02:00:29
++++ b/src/include/stdio.h	2026-12-27 02:01:43
+@@ -5,16 +5,8 @@
+ 
+ #include "../../include/stdio.h"
+ 
+-#undef stdin
+-#undef stdout
+-#undef stderr
+-
+ extern hidden FILE __stdin_FILE;
+ extern hidden FILE __stdout_FILE;
+ extern hidden FILE __stderr_FILE;
+ 
+-#define stdin (&__stdin_FILE)
+-#define stdout (&__stdout_FILE)
+-#define stderr (&__stderr_FILE)
+-
+ #endif
+--- a/src/stdio/stdin.c	2026-12-27 02:00:29
++++ b/src/stdio/stdin.c	2026-12-27 02:01:43
+@@ -13,5 +13,8 @@
+ 	.close = __stdio_close,
+ 	.lock = -1,
+ };
+-FILE *const stdin = &__stdin_FILE;
++/* A program built for glibc can assign to it, and printf() and the like
++ * have to use the new stream then. */
++static FILE *var = &__stdin_FILE;
++extern __typeof(stdin) stdin __attribute__((__alias__("var")));
+ FILE *volatile __stdin_used = &__stdin_FILE;
+--- a/src/stdio/stdout.c	2026-12-27 02:00:29
++++ b/src/stdio/stdout.c	2026-12-27 02:01:43
+@@ -14,5 +14,8 @@
+ 	.close = __stdio_close,
+ 	.lock = -1,
+ };
+-FILE *const stdout = &__stdout_FILE;
++/* A program built for glibc can assign to it, and printf() and the like
++ * have to use the new stream then. */
++static FILE *var = &__stdout_FILE;
++extern __typeof(stdout) stdout __attribute__((__alias__("var")));
+ FILE *volatile __stdout_used = &__stdout_FILE;
+--- a/src/stdio/stderr.c	2026-12-27 02:00:29
++++ b/src/stdio/stderr.c	2026-12-27 02:01:43
+@@ -14,5 +14,8 @@
+ 	.close = __stdio_close,
+ 	.lock = -1,
+ };
+-FILE *const stderr = &__stderr_FILE;
++/* A program built for glibc can assign to it, and printf() and the like
++ * have to use the new stream then. */
++static FILE *var = &__stderr_FILE;
++extern __typeof(stderr) stderr __attribute__((__alias__("var")));
+ FILE *volatile __stderr_used = &__stderr_FILE;

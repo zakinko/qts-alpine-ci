@@ -1,0 +1,119 @@
+From bac25df4dd7045a3ecb2645e605db1ff5da1677c Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:07:42 +0900
+Subject: [PATCH 15/22] loader: load the set-user-ID program that was started
+
+The loader read the path of the program and had musl open that path.  A
+user who made a hard link to a set-user-ID program could put another file
+in its place in between, and that one ran with the privileges.  In a test
+it did so 436 times out of 1500.  Linux only prevents such links if
+fs.protected_hardlinks is set, which is not the default of the kernel.
+---
+ libgcompat/readlink.c | 32 ++++++++++++++++++++++++++++++++
+ loader/loader.c       | 19 ++++++++++++++++++-
+ 2 files changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/libgcompat/readlink.c b/libgcompat/readlink.c
+index 42501fe..7ea7e1e 100644
+--- a/libgcompat/readlink.c
++++ b/libgcompat/readlink.c
+@@ -3,14 +3,18 @@
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <stddef.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/auxv.h>
+ #include <unistd.h>
+ 
+ #ifndef LINKER
+ #error LINKER must be defined
+ #endif
+ 
++#define FD_DIR "/proc/self/fd/"
++
+ static char exe[PATH_MAX], *linker;
+ static ssize_t (*real_readlink)(const char *, char *, size_t);
+ 
+@@ -71,6 +75,22 @@ ssize_t readlink(const char *path, char *buf, size_t len)
+ 				if (strnlen(exe, arglen) == (size_t) arglen) {
+ 					goto fail;
+ 				}
++				/* loader/loader.c opened a set-user-ID one. */
++				if (getauxval(AT_SECURE)
++				    && !strncmp(exe, FD_DIR, strlen(FD_DIR))) {
++					char link[sizeof(FD_DIR) + 16];
++
++					fd = atoi(exe + strlen(FD_DIR));
++					snprintf(link, sizeof(link), FD_DIR "%d",
++					         fd);
++					memset(exe, 0, sizeof(exe));
++					arglen = real_readlink(link, exe,
++					                       sizeof(exe) - 1);
++					if (arglen < 1) {
++						goto fail;
++					}
++					close(fd);
++				}
+ 			}
+ 		}
+ 
+@@ -86,3 +106,15 @@ ssize_t readlink(const char *path, char *buf, size_t len)
+ 
+ 	return real_readlink(path, buf, len);
+ }
++
++/**
++ * Close the file loader/loader.c opened before the program can see it.
++ */
++__attribute__((constructor)) static void close_exe(void)
++{
++	char c;
++
++	if (getauxval(AT_SECURE)) {
++		readlink("/proc/self/exe", &c, sizeof(c));
++	}
++}
+diff --git a/loader/loader.c b/loader/loader.c
+index 7d0bfe7..46449d4 100644
+--- a/loader/loader.c
++++ b/loader/loader.c
+@@ -11,9 +11,10 @@
+  * from the use of this software.
+  */
+ 
++#include <fcntl.h>  /* O_RDONLY, open */
+ #include <limits.h> /* PATH_MAX */
+ #include <stddef.h> /* NULL */
+-#include <stdio.h>  /* fputs, fwrite, stderr */
++#include <stdio.h>  /* fputs, fwrite, snprintf, stderr */
+ #include <stdlib.h> /* calloc, EXIT_FAILURE, getenv */
+ #include <string.h> /* strcpy, strlcpy */
+ #include <sys/auxv.h> /* AT_SECURE, getauxval */
+@@ -117,6 +118,22 @@ int main(int argc, char *argv[], char *envp[])
+ 		return EXIT_FAILURE;
+ 	}
+ 
++	/*
++	 * The program behind that path may be another one by the time musl
++	 * opens it.  In a set-user-ID program that one would get its privileges,
++	 * so open the file that is running and have musl load that.
++	 * libgcompat/readlink.c turns this into the path again and closes it.
++	 */
++	if (getauxval(AT_SECURE)) {
++		int fd = open("/proc/self/exe", O_RDONLY);
++
++		if (fd < 0) {
++			perror("open");
++			return EXIT_FAILURE;
++		}
++		snprintf(target, sizeof(target), "/proc/self/fd/%d", fd);
++	}
++
+ 	new_argv[0] = LOADER;
+ 	new_argv[1] = "--argv0";
+ 	new_argv[2] = argv[0];
+-- 
+2.54.0 (Apple Git-157)
+

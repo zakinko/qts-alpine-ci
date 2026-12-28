@@ -1,0 +1,61 @@
+--- a/src/time/__tz.c
++++ b/src/time/__tz.c
+@@ -30,6 +30,7 @@
+ 
+ static const unsigned char *zi, *trans, *index, *types, *abbrevs, *abbrevs_end;
+ static size_t map_size;
++static int has_rule;
+ 
+ static char old_tz_buf[32];
+ static char *old_tz = old_tz_buf;
+@@ -196,7 +197,8 @@
+ 	zi = map;
+ 	if (map) {
+ 		int scale = 2;
+-		if (map[4]!='1') {
++		/* the version is a NUL in the first one, and a digit after it */
++		if (map[4]>='2') {
+ 			size_t skip = zi_dotprod(zi+20, VEC(1,1,8,5,6,1), 6);
+ 			trans = zi+skip+44+44;
+ 			scale++;
+@@ -207,21 +209,27 @@
+ 		types = index + zi_read32(trans-12);
+ 		abbrevs = types + 6*zi_read32(trans-8);
+ 		abbrevs_end = abbrevs + zi_read32(trans-4);
+-		if (zi[map_size-1] == '\n') {
++		has_rule = scale == 3 && zi[map_size-1] == '\n'
++			&& zi[map_size-2] != '\n';
++		if (has_rule) {
+ 			for (s = (const char *)zi+map_size-2; *s!='\n'; s--);
+ 			s++;
+ 		} else {
+ 			const unsigned char *p;
++			size_t n = types-index, k = n + (abbrevs-types)/6;
+ 			__tzname[0] = __tzname[1] = 0;
+ 			__daylight = __timezone = dst_off = 0;
+-			for (p=types; p<abbrevs; p+=6) {
++			/* The last transitions say what is in use now.  The
++			 * types also have the local times of the past. */
++			for (i=0; i<k; i++) {
++				p = types + 6*(i<n ? index[n-1-i] : i-n);
+ 				if (!p[4] && !__tzname[0]) {
+ 					__tzname[0] = (char *)abbrevs + p[5];
+-					__timezone = -zi_read32(p);
++					__timezone = -(int32_t)zi_read32(p);
+ 				}
+ 				if (p[4] && !__tzname[1]) {
+ 					__tzname[1] = (char *)abbrevs + p[5];
+-					dst_off = -zi_read32(p);
++					dst_off = -(int32_t)zi_read32(p);
+ 					__daylight = 1;
+ 				}
+ 			}
+@@ -290,7 +298,7 @@
+ 	/* First and last entry are special. First means to use lowest-index
+ 	 * non-DST type. Last means to apply POSIX-style rule if available. */
+ 	n = (index-trans)>>scale;
+-	if (a == n-1) return -1;
++	if (a == n-1 && has_rule) return -1;
+ 	if (a == 0) {
+ 		x = zi_read32(trans);
+ 		if (scale == 3) x = x<<32 | zi_read32(trans + 4);

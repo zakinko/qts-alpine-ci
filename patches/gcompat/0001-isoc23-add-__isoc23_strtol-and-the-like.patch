@@ -1,0 +1,145 @@
+From fdd390994dcf901f9cd7924533a69f55351308a0 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 22:36:12 +0900
+Subject: [PATCH 01/22] isoc23: add __isoc23_strtol and the like
+
+Programs built against glibc 2.38 or later call these when they are C23
+or define _GNU_SOURCE.  The bases 0 and 2 take a "0b" prefix, which the
+functions of musl do not.
+---
+ Makefile            |   1 +
+ libgcompat/isoc23.c | 110 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 111 insertions(+)
+ create mode 100644 libgcompat/isoc23.c
+
+diff --git a/Makefile b/Makefile
+index 641249b..2c485ce 100644
+--- a/Makefile
++++ b/Makefile
+@@ -12,6 +12,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/gnulib.c		\
+ 	libgcompat/grp.c		\
+ 	libgcompat/internal.c		\
++	libgcompat/isoc23.c		\
+ 	libgcompat/locale.c		\
+ 	libgcompat/malloc.c		\
+ 	libgcompat/math.c		\
+diff --git a/libgcompat/isoc23.c b/libgcompat/isoc23.c
+new file mode 100644
+index 0000000..8b542ec
+--- /dev/null
++++ b/libgcompat/isoc23.c
+@@ -0,0 +1,110 @@
++#include <ctype.h>    /* isspace */
++#include <errno.h>    /* errno, ERANGE */
++#include <inttypes.h> /* intmax_t, uintmax_t */
++#include <limits.h>   /* LONG_MIN, LLONG_MIN, ULONG_MAX, ULLONG_MAX */
++#include <stdlib.h>   /* strto* */
++
++/*
++ * glibc 2.38 and later have programs built as C23 or with _GNU_SOURCE call
++ * these instead of strtol() and the like.  The only difference is that the
++ * bases 0 and 2 take a "0b" prefix.
++ */
++
++/**
++ * Convert a number with a "0b" prefix.
++ *
++ * As in musl, limit is the magnitude of the lowest value for a signed type
++ * and the highest value for an unsigned one.  Returns 0 if there is no such
++ * number, which leaves the string to the old function.
++ */
++static int strtobin(const char *s, char **endptr, int base,
++                    unsigned long long limit, unsigned long long *result)
++{
++	unsigned long long value = 0;
++	int negative;
++	int overflow = 0;
++
++	if (base != 0 && base != 2) {
++		return 0;
++	}
++	while (isspace((unsigned char) *s)) {
++		s++;
++	}
++	negative = *s == '-';
++	if (*s == '-' || *s == '+') {
++		s++;
++	}
++	if (s[0] != '0' || (s[1] != 'b' && s[1] != 'B')
++	    || (s[2] != '0' && s[2] != '1')) {
++		return 0;
++	}
++	for (s += 2; *s == '0' || *s == '1'; s++) {
++		if (value > ULLONG_MAX / 2) {
++			overflow = 1;
++		}
++		value = value * 2 + (*s == '1');
++	}
++	if (endptr != NULL) {
++		*endptr = (char *) s;
++	}
++	/* an even limit is that of a signed type, one less if positive */
++	if (!(limit & 1) && !negative) {
++		limit--;
++	}
++	if (overflow || value > limit) {
++		errno = ERANGE;
++		*result = limit;
++	} else {
++		*result = negative ? -value : value;
++	}
++
++	return 1;
++}
++
++long __isoc23_strtol(const char *nptr, char **endptr, int base)
++{
++	unsigned long long value;
++
++	return strtobin(nptr, endptr, base, -(unsigned long long) LONG_MIN,
++	                &value)
++	    ? (long) value
++	    : strtol(nptr, endptr, base);
++}
++
++long long __isoc23_strtoll(const char *nptr, char **endptr, int base)
++{
++	unsigned long long value;
++
++	return strtobin(nptr, endptr, base, -(unsigned long long) LLONG_MIN,
++	                &value)
++	    ? (long long) value
++	    : strtoll(nptr, endptr, base);
++}
++
++unsigned long __isoc23_strtoul(const char *nptr, char **endptr, int base)
++{
++	unsigned long long value;
++
++	return strtobin(nptr, endptr, base, ULONG_MAX, &value)
++	    ? value
++	    : strtoul(nptr, endptr, base);
++}
++
++unsigned long long __isoc23_strtoull(const char *nptr, char **endptr, int base)
++{
++	unsigned long long value;
++
++	return strtobin(nptr, endptr, base, ULLONG_MAX, &value)
++	    ? value
++	    : strtoull(nptr, endptr, base);
++}
++
++intmax_t __isoc23_strtoimax(const char *nptr, char **endptr, int base)
++{
++	return __isoc23_strtoll(nptr, endptr, base);
++}
++
++uintmax_t __isoc23_strtoumax(const char *nptr, char **endptr, int base)
++{
++	return __isoc23_strtoull(nptr, endptr, base);
++}
+-- 
+2.54.0 (Apple Git-157)
+

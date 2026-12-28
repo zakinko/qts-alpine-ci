@@ -1,0 +1,207 @@
+From 2c139453e3ade2184d99ab815f698317a93ac9a1 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 04:39:09 +0900
+Subject: [PATCH] Accept null pointers where glibc returns an error
+
+closedir(), freeaddrinfo(), catclose() and catgets() of musl do not look
+for the handle of a call that failed.  Programs made for glibc pass one.
+
+getpwnam() and getgrnam() of musl look for the ID 0 if the name is NULL,
+so a program that lost the name of a user would get root.  Fail instead.
+---
+ Makefile          |   1 +
+ libgcompat/null.c | 170 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 171 insertions(+)
+ create mode 100644 libgcompat/null.c
+
+diff --git a/Makefile b/Makefile
+index 5c7837f..68b0b05 100644
+--- a/Makefile
++++ b/Makefile
+@@ -23,6 +23,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/misc.c		\
+ 	libgcompat/netdb.c		\
+ 	libgcompat/netgroup.c		\
++	libgcompat/null.c		\
+ 	libgcompat/pthread.c		\
+ 	libgcompat/pwd.c		\
+ 	libgcompat/random_r.c		\
+diff --git a/libgcompat/null.c b/libgcompat/null.c
+new file mode 100644
+index 0000000..7a6edeb
+--- /dev/null
++++ b/libgcompat/null.c
+@@ -0,0 +1,170 @@
++#define _GNU_SOURCE
++#include <dirent.h>   /* DIR */
++#include <dlfcn.h>    /* dlsym, RTLD_NEXT */
++#include <errno.h>    /* EBADF, EINVAL, ENOSYS */
++#include <grp.h>      /* struct group */
++#include <netdb.h>    /* struct addrinfo */
++#include <nl_types.h> /* nl_catd */
++#include <pwd.h>      /* struct passwd */
++#include <stddef.h>   /* NULL, size_t */
++
++/*
++ * Functions of musl that do not look for a handle or a name that is missing,
++ * where programs made for glibc get an error.
++ */
++
++/**
++ * Close a directory stream.
++ */
++int closedir(DIR *dir)
++{
++	int (*real)(DIR *);
++
++	if (dir == NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++	real = (int (*)(DIR *)) dlsym(RTLD_NEXT, "closedir");
++	if (real == NULL) {
++		errno = ENOSYS;
++		return -1;
++	}
++
++	return real(dir);
++}
++
++/**
++ * Free the list that getaddrinfo() made.
++ */
++void freeaddrinfo(struct addrinfo *res)
++{
++	void (*real)(struct addrinfo *);
++
++	if (res == NULL) {
++		return;
++	}
++	real = (void (*)(struct addrinfo *)) dlsym(RTLD_NEXT, "freeaddrinfo");
++	if (real != NULL) {
++		real(res);
++	}
++}
++
++/**
++ * Close a message catalog.  catopen() returns -1 if it fails.
++ */
++int catclose(nl_catd catd)
++{
++	int (*real)(nl_catd);
++
++	if (catd == (nl_catd) -1) {
++		errno = EBADF;
++		return -1;
++	}
++	real = (int (*)(nl_catd)) dlsym(RTLD_NEXT, "catclose");
++	if (real == NULL) {
++		errno = ENOSYS;
++		return -1;
++	}
++
++	return real(catd);
++}
++
++/**
++ * Read a message.  Without a catalog it is the default string.
++ */
++char *catgets(nl_catd catd, int set, int number, const char *string)
++{
++	char *(*real)(nl_catd, int, int, const char *);
++
++	if (catd == (nl_catd) -1) {
++		return (char *) string;
++	}
++	real = (char *(*)(nl_catd, int, int, const char *))
++	        dlsym(RTLD_NEXT, "catgets");
++
++	return real == NULL ? (char *) string
++	                    : real(catd, set, number, string);
++}
++
++/*
++ * musl looks for the ID 0 if there is no name.  A program that lost the name of
++ * a user must not go on as root.
++ */
++
++/**
++ * Search the user database for a name.
++ */
++struct passwd *getpwnam(const char *name)
++{
++	struct passwd *(*real)(const char *);
++
++	if (name == NULL) {
++		errno = EINVAL;
++		return NULL;
++	}
++	real = (struct passwd *(*)(const char *)) dlsym(RTLD_NEXT, "getpwnam");
++	if (real == NULL) {
++		errno = ENOSYS;
++		return NULL;
++	}
++
++	return real(name);
++}
++
++/**
++ * Search the user database for a name, with a buffer of the caller.
++ */
++int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t len,
++               struct passwd **result)
++{
++	int (*real)(const char *, struct passwd *, char *, size_t,
++	            struct passwd **);
++
++	*result = NULL;
++	if (name == NULL) {
++		return EINVAL;
++	}
++	real = (int (*)(const char *, struct passwd *, char *, size_t,
++	                struct passwd **)) dlsym(RTLD_NEXT, "getpwnam_r");
++
++	return real == NULL ? ENOSYS : real(name, pwd, buf, len, result);
++}
++
++/**
++ * Search the group database for a name.
++ */
++struct group *getgrnam(const char *name)
++{
++	struct group *(*real)(const char *);
++
++	if (name == NULL) {
++		errno = EINVAL;
++		return NULL;
++	}
++	real = (struct group *(*)(const char *)) dlsym(RTLD_NEXT, "getgrnam");
++	if (real == NULL) {
++		errno = ENOSYS;
++		return NULL;
++	}
++
++	return real(name);
++}
++
++/**
++ * Search the group database for a name, with a buffer of the caller.
++ */
++int getgrnam_r(const char *name, struct group *grp, char *buf, size_t len,
++               struct group **result)
++{
++	int (*real)(const char *, struct group *, char *, size_t,
++	            struct group **);
++
++	*result = NULL;
++	if (name == NULL) {
++		return EINVAL;
++	}
++	real = (int (*)(const char *, struct group *, char *, size_t,
++	                struct group **)) dlsym(RTLD_NEXT, "getgrnam_r");
++
++	return real == NULL ? ENOSYS : real(name, grp, buf, len, result);
++}
+-- 
+2.54.0 (Apple Git-157)
+

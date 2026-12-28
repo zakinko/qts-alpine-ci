@@ -1,0 +1,28 @@
+From 617b5ad90aa30d3b3f618c7c6cec2c0626178666 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 28 Dec 2026 23:45:00 +0900
+Subject: [PATCH] ucontext: leave getcontext to libucontext
+
+The Makefile defines WITH_LIBUCONTEXT, but this file looks for
+HAVE_LIBUCONTEXT, so the getcontext() that only fails was always built.  It
+comes before the one of libucontext, and qemu aborts when it makes its first
+coroutine.
+---
+ libgcompat/ucontext.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libgcompat/ucontext.c b/libgcompat/ucontext.c
+index 1e7618c..65fbc61 100644
+--- a/libgcompat/ucontext.c
++++ b/libgcompat/ucontext.c
+@@ -1,6 +1,6 @@
+ #include <errno.h> /* errno, ENOSYS */
+ 
+-#ifndef HAVE_LIBUCONTEXT
++#ifndef WITH_LIBUCONTEXT
+ 
+ int getcontext(void *ucp)
+ {
+-- 
+2.56.1
+

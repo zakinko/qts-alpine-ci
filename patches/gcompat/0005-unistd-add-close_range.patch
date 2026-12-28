@@ -1,0 +1,36 @@
+From 761d969add2f3decc8e5a08d7c8c89463502ea6b Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 22:56:43 +0900
+Subject: [PATCH 05/22] unistd: add close_range
+
+---
+ libgcompat/unistd.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index 912a14a..c4d5d8e 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -9,6 +9,7 @@
+ #include <stdlib.h> /* calloc */
+ #include <dlfcn.h>  /* dlsym */
+ #include <string.h> /* strcmp */
++#include <sys/syscall.h> /* SYS_close_range */
+ 
+ #include "alias.h" /* alias */
+ 
+@@ -327,3 +328,11 @@ int fcntl64(int fd, int cmd, ...)
+ 
+ 	return ret;
+ }
++
++/**
++ * Close the file descriptors from first to last.
++ */
++int close_range(unsigned int first, unsigned int last, int flags)
++{
++	return syscall(SYS_close_range, first, last, flags);
++}
+-- 
+2.54.0 (Apple Git-157)
+

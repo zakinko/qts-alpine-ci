@@ -1,0 +1,47 @@
+--- a/src/internal/pthread_impl.h	2026-12-27 02:15:12
++++ b/src/internal/pthread_impl.h	2026-12-27 02:15:12
+@@ -191,6 +191,14 @@
+ 
+ extern hidden volatile int __abort_lock[1];
+ 
++/* The static initializers of glibc for a recursive or error checking mutex
++ * leave the type in a place that is not used here. */
++static inline void __mutex_static_type(pthread_mutex_t *m)
++{
++	if (sizeof(long)==8 && !m->_m_type && m->__u.__i[4])
++		m->_m_type = m->__u.__i[4] == 3 ? 0 : m->__u.__i[4] & 3;
++}
++
+ extern hidden unsigned __default_stacksize;
+ extern hidden unsigned __default_guardsize;
+ 
+--- a/src/thread/pthread_mutex_lock.c	2026-12-27 02:15:12
++++ b/src/thread/pthread_mutex_lock.c	2026-12-27 02:15:12
+@@ -2,6 +2,7 @@
+ 
+ int __pthread_mutex_lock(pthread_mutex_t *m)
+ {
++	__mutex_static_type(m);
+ 	if ((m->_m_type&15) == PTHREAD_MUTEX_NORMAL
+ 	    && !a_cas(&m->_m_lock, 0, EBUSY))
+ 		return 0;
+--- a/src/thread/pthread_mutex_trylock.c	2026-12-27 02:15:12
++++ b/src/thread/pthread_mutex_trylock.c	2026-12-27 02:15:12
+@@ -66,6 +66,7 @@
+ 
+ int __pthread_mutex_trylock(pthread_mutex_t *m)
+ {
++	__mutex_static_type(m);
+ 	if ((m->_m_type&15) == PTHREAD_MUTEX_NORMAL)
+ 		return a_cas(&m->_m_lock, 0, EBUSY) & EBUSY;
+ 	return __pthread_mutex_trylock_owner(m);
+--- a/src/thread/pthread_mutex_timedlock.c	2026-12-27 02:15:12
++++ b/src/thread/pthread_mutex_timedlock.c	2026-12-27 02:15:12
+@@ -55,6 +55,7 @@
+ 
+ int __pthread_mutex_timedlock(pthread_mutex_t *restrict m, const struct timespec *restrict at)
+ {
++	__mutex_static_type(m);
+ 	if ((m->_m_type&15) == PTHREAD_MUTEX_NORMAL
+ 	    && !a_cas(&m->_m_lock, 0, EBUSY))
+ 		return 0;

@@ -1,0 +1,41 @@
+From db0ab2e2817d6ab5bb95d01b89a4eccbf7d6398f Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 12/22] string: use the right length in __strncat_chk
+
+At most n bytes of src are appended.  Looking at destlen bytes of it ended
+programs that append the start of a long string, and could read past the
+end of a src without a terminator.
+---
+ libgcompat/string.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/libgcompat/string.c b/libgcompat/string.c
+index 37e8c49..4ff70b7 100644
+--- a/libgcompat/string.c
++++ b/libgcompat/string.c
+@@ -255,16 +255,19 @@ char *strerror_r(int errnum, char *buf, size_t buflen)
+  */
+ char *__strncat_chk(char *dest, const char *src, size_t n, size_t destlen)
+ {
++	size_t len;
+ 	size_t total;
+ 
+ 	assert(dest != NULL);
+ 	assert(src != NULL);
+-	total = strnlen(dest, destlen) + strnlen(src, destlen) + 1;
++	len = strnlen(src, n);
++	total = strnlen(dest, destlen) + len + 1;
+ 	assert(destlen >= total);
+ 	if (dest < src) {
+ 		assert(dest + total <= src);
+ 	} else {
+-		assert(src + n <= dest);
++		/* the terminator is read as well if it is within n */
++		assert(len == 0 || src + len + (len < n) <= dest);
+ 	}
+ 
+ 	return strncat(dest, src, n);
+-- 
+2.54.0 (Apple Git-157)
+

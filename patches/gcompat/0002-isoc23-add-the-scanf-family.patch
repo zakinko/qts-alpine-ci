@@ -1,0 +1,86 @@
+From 6f6cf8b334f5214c6b59cbf5d028f2570023da40 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 22:56:09 +0900
+Subject: [PATCH 02/22] isoc23: add the scanf family
+
+The "0b" prefix with %i and the %b conversion are left out, as the
+functions of musl do not have them.
+---
+ libgcompat/isoc23.c | 57 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/libgcompat/isoc23.c b/libgcompat/isoc23.c
+index 8b542ec..8f0129b 100644
+--- a/libgcompat/isoc23.c
++++ b/libgcompat/isoc23.c
+@@ -2,6 +2,8 @@
+ #include <errno.h>    /* errno, ERANGE */
+ #include <inttypes.h> /* intmax_t, uintmax_t */
+ #include <limits.h>   /* LONG_MIN, LLONG_MIN, ULONG_MAX, ULLONG_MAX */
++#include <stdarg.h>   /* va_list, va_start, va_end */
++#include <stdio.h>    /* FILE, v*scanf */
+ #include <stdlib.h>   /* strto* */
+ 
+ /*
+@@ -108,3 +110,58 @@ uintmax_t __isoc23_strtoumax(const char *nptr, char **endptr, int base)
+ {
+ 	return __isoc23_strtoull(nptr, endptr, base);
+ }
++
++/*
++ * The scanf() family.  In glibc %i takes a "0b" prefix here, and %b is a
++ * conversion.  musl has neither, so they are not supported.
++ */
++int __isoc23_vfscanf(FILE *stream, const char *format, va_list ap)
++{
++	return vfscanf(stream, format, ap);
++}
++
++int __isoc23_vscanf(const char *format, va_list ap)
++{
++	return vscanf(format, ap);
++}
++
++int __isoc23_vsscanf(const char *s, const char *format, va_list ap)
++{
++	return vsscanf(s, format, ap);
++}
++
++int __isoc23_fscanf(FILE *stream, const char *format, ...)
++{
++	int ret;
++	va_list ap;
++
++	va_start(ap, format);
++	ret = vfscanf(stream, format, ap);
++	va_end(ap);
++
++	return ret;
++}
++
++int __isoc23_scanf(const char *format, ...)
++{
++	int ret;
++	va_list ap;
++
++	va_start(ap, format);
++	ret = vscanf(format, ap);
++	va_end(ap);
++
++	return ret;
++}
++
++int __isoc23_sscanf(const char *s, const char *format, ...)
++{
++	int ret;
++	va_list ap;
++
++	va_start(ap, format);
++	ret = vsscanf(s, format, ap);
++	va_end(ap);
++
++	return ret;
++}
+-- 
+2.54.0 (Apple Git-157)
+

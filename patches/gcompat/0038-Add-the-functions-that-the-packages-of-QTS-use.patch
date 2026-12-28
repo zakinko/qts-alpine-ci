@@ -1,0 +1,616 @@
+From 54b67c415aec5aea7109875f85b3c5b47adb5b5d Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 28 Dec 2026 23:45:00 +0900
+Subject: [PATCH] Add the functions that the packages of QTS use
+
+Virtualization Station needs most of them: glib and ssh __res_query(),
+qemu-ga __openat64_2(), libmount scandirat(), and numpy jnl(), __cpu_model
+and register_printf_specifier().  mount.nfs and rpc.statd need
+bindresvport().  The key server, NIS and DES, which libtirpc asks for, always
+fail.
+---
+ Makefile            |   1 +
+ libgcompat/dirent.c | 108 ++++++++++++++++++++++++++++++++++++++++++++
+ libgcompat/fcntl.c  |   2 +
+ libgcompat/math.c   |  47 ++++++-------------
+ libgcompat/misc.c   |  18 ++++++++
+ libgcompat/resolv.c |  20 ++++++++
+ libgcompat/rpc.c    |  37 +++++++++++++++
+ libgcompat/socket.c |  49 ++++++++++++++++++++
+ libgcompat/stdio.c  |  22 +++++++++
+ libgcompat/stdlib.c |  10 ++++
+ libgcompat/time.c   |  28 ++++++++++++
+ 11 files changed, 308 insertions(+), 34 deletions(-)
+ create mode 100644 libgcompat/dirent.c
+
+diff --git a/Makefile b/Makefile
+index 68b0b05..c4a55d1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -5,6 +5,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/argz.c		\
+ 	libgcompat/ctype.c		\
+ 	libgcompat/cxx_thread.c		\
++	libgcompat/dirent.c		\
+ 	libgcompat/dlfcn.c		\
+ 	libgcompat/error.c		\
+ 	libgcompat/execinfo.c		\
+diff --git a/libgcompat/dirent.c b/libgcompat/dirent.c
+new file mode 100644
+index 0000000..ab1f521
+--- /dev/null
++++ b/libgcompat/dirent.c
+@@ -0,0 +1,108 @@
++#define _GNU_SOURCE /* struct dirent */
++#include <dirent.h> /* fdopendir, readdir, closedir */
++#include <errno.h>  /* errno */
++#include <fcntl.h>  /* openat, O_* */
++#include <stddef.h> /* NULL, size_t */
++#include <stdlib.h> /* free, qsort, reallocarray */
++#include <string.h> /* memcpy */
++#include <unistd.h> /* close */
++
++typedef int (*compare)(const struct dirent **, const struct dirent **);
++
++struct list {
++	struct dirent **names;
++	size_t count;
++	size_t size;
++};
++
++/**
++ * Add a copy of an entry to a list.
++ */
++static int add_entry(struct list *list, const struct dirent *entry)
++{
++	struct dirent *copy;
++
++	if (list->count == list->size) {
++		size_t size = list->size * 2 + 16;
++		struct dirent **names =
++		    reallocarray(list->names, size, sizeof(*names));
++
++		if (names == NULL) {
++			return -1;
++		}
++		list->names = names;
++		list->size = size;
++	}
++	copy = malloc(entry->d_reclen);
++	if (copy == NULL) {
++		return -1;
++	}
++	memcpy(copy, entry, entry->d_reclen);
++	list->names[list->count++] = copy;
++
++	return 0;
++}
++
++static int read_entries(DIR *dir, struct list *list,
++                        int (*select)(const struct dirent *))
++{
++	struct dirent *entry;
++
++	for (;;) {
++		errno = 0;
++		entry = readdir(dir);
++		if (entry == NULL) {
++			return errno == 0 ? 0 : -1;
++		}
++		if (select != NULL && !select(entry)) {
++			continue;
++		}
++		if (add_entry(list, entry) != 0) {
++			return -1;
++		}
++	}
++}
++
++/**
++ * Get the entries of a directory that is named relative to another one.
++ */
++int scandirat(int fd, const char *path, struct dirent ***names,
++              int (*select)(const struct dirent *), compare order)
++{
++	struct list list = {NULL, 0, 0};
++	int old_errno = errno;
++	int dir_fd = openat(fd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++	DIR *dir;
++
++	if (dir_fd < 0) {
++		return -1;
++	}
++	dir = fdopendir(dir_fd);
++	if (dir == NULL) {
++		int error = errno;
++
++		close(dir_fd);
++		errno = error;
++		return -1;
++	}
++	if (read_entries(dir, &list, select) != 0) {
++		int error = errno;
++
++		closedir(dir);
++		while (list.count > 0) {
++			free(list.names[--list.count]);
++		}
++		free(list.names);
++		errno = error;
++		return -1;
++	}
++	closedir(dir);
++	if (order != NULL && list.count > 1) {
++		qsort(list.names, list.count, sizeof(*list.names),
++		      (int (*)(const void *, const void *)) order);
++	}
++	*names = list.names;
++	errno = old_errno;
++
++	return list.count;
++}
+diff --git a/libgcompat/fcntl.c b/libgcompat/fcntl.c
+index 70fb0ca..dea0245 100644
+--- a/libgcompat/fcntl.c
++++ b/libgcompat/fcntl.c
+@@ -1,5 +1,6 @@
+ #include <fcntl.h>	/* openat, posix_fallocate */
+ 
++#include "alias.h"	/* alias */
+ #include "internal.h"	/* GCOMPAT__assert_with_reason, NEEDS_MODE */
+ 
+ typedef long long off64_t;
+@@ -21,3 +22,4 @@ int __openat_2(int fd, const char *path, int oflag)
+ 
+ 	return openat(fd, path, oflag);
+ }
++alias(__openat_2, __openat64_2);
+diff --git a/libgcompat/math.c b/libgcompat/math.c
+index f24e1ad..beb8296 100644
+--- a/libgcompat/math.c
++++ b/libgcompat/math.c
+@@ -18,33 +18,32 @@ long double scalbl(long double x, long double y)
+ }
+ 
+ /*
+- * The below require support for ynl/jnl which doesn't exist in musl and isn't
+- * implemented in gcompat yet
++ * musl has the Bessel functions for double only, so the result is as good as a
++ * double is.
+  */
+-#if 0
++
+ /**
+  * Return Bessel functions of x of the first kind of order n.
+  */
+ long double jnl(int n, long double x)
+ {
+-	/* TODO implement */
+-	return 0;
++	return jn(n, x);
+ }
+ 
+ /**
+  * Return Bessel functions of x of the first kind of order 0.
+  */
+-long double j0l(long double n)
++long double j0l(long double x)
+ {
+-	return jnl(0, n);
++	return j0(x);
+ }
+ 
+ /**
+  * Return Bessel functions of x of the first kind of order 1.
+  */
+-long double j1l(long double n)
++long double j1l(long double x)
+ {
+-	return jnl(1, n);
++	return j1(x);
+ }
+ 
+ /**
+@@ -52,26 +51,24 @@ long double j1l(long double n)
+  */
+ long double ynl(int n, long double x)
+ {
+-	/* TODO implement */
+-	return 0;
++	return yn(n, x);
+ }
+ 
+ /**
+  * Return Bessel functions of x of the second kind of order 0.
+  */
+-long double y0l(long double n)
++long double y0l(long double x)
+ {
+-	return ynl(0, n);
++	return y0(x);
+ }
+ 
+ /**
+  * Return Bessel functions of x of the second kind of order 1.
+  */
+-long double y1l(long double n)
++long double y1l(long double x)
+ {
+-	return ynl(1, n);
++	return y1(x);
+ }
+-#endif
+ 
+ /**
+  * Test for finite value.
+@@ -604,8 +601,6 @@ double __j0_finite(double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for j0l, see above */
+-#if 0
+ /**
+  * Return Bessel functions of x of the first kind of orders 0.
+  */
+@@ -617,7 +612,6 @@ long double __j0l_finite(long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * Return Bessel functions of x of the first kind of orders 1.
+@@ -643,8 +637,6 @@ double __j1_finite(double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for j1l, see above */
+-#if 0
+ /**
+  * Return Bessel functions of x of the first kind of orders 1.
+  */
+@@ -656,7 +648,6 @@ long double __j1l_finite(long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * Return the Bessel function of x of the first kind of order n.
+@@ -682,8 +673,6 @@ double __jn_finite(int n, double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for jnl, see above */
+-#if 0
+ /**
+  * Return the Bessel function of x of the first kind of order n.
+  */
+@@ -695,7 +684,6 @@ long double __jnl_finite(int n, long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * Returns the natural logarithm of the absolute value of the Gamma function.
+@@ -1087,8 +1075,6 @@ double __y0_finite(double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for y0l, see above */
+-#if 0
+ /**
+  * Return Bessel functions of x of the second kind of order 0.
+  */
+@@ -1100,7 +1086,6 @@ long double __y0l_finite(long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * Return Bessel functions of x of the second kind of order 1.
+@@ -1126,8 +1111,6 @@ double __y1_finite(double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for y1l, see above */
+-#if 0
+ /**
+  * Return Bessel functions of x of the second kind of order 1.
+  */
+@@ -1139,7 +1122,6 @@ long double __y1l_finite(long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * Return Bessel functions of x of the second kind of order n.
+@@ -1165,8 +1147,6 @@ double __yn_finite(int n, double x)
+ 	return res;
+ }
+ 
+-/* The below requires support for ynl, see above */
+-#if 0
+ /**
+  * Return Bessel functions of x of the second kind of order n.
+  */
+@@ -1178,7 +1158,6 @@ long double __ynl_finite(int n, long double x)
+ 
+ 	return res;
+ }
+-#endif
+ 
+ /**
+  * The logarithm of the gamma function, by its old name.
+diff --git a/libgcompat/misc.c b/libgcompat/misc.c
+index 338e82e..0916e9d 100644
+--- a/libgcompat/misc.c
++++ b/libgcompat/misc.c
+@@ -35,3 +35,21 @@ unsigned int gnu_dev_minor(dev_t dev)
+ void *__libc_stack_end = NULL;
+ 
+ char __libc_single_threaded = 0;
++
++#ifdef __x86_64__
++/*
++ * libgcc_s has these for old programs, but not when it is built for musl.  All
++ * zero is a processor without extensions, for which there is code as well.
++ */
++struct {
++	unsigned int vendor;
++	unsigned int type;
++	unsigned int subtype;
++	unsigned int features[1];
++} __cpu_model;
++
++int __cpu_indicator_init(void)
++{
++	return 0;
++}
++#endif
+diff --git a/libgcompat/resolv.c b/libgcompat/resolv.c
+index c0d303a..7517702 100644
+--- a/libgcompat/resolv.c
++++ b/libgcompat/resolv.c
+@@ -4,6 +4,7 @@
+  * Mimick GLIBC's res_ninit() and res_nclose(), and res_init() for musl libc
+  */
+ 
++#include <arpa/nameser.h> /* ns_get16, ns_get32 */
+ #include <resolv.h> /* res_state */
+ #include <stddef.h> /* NULL */
+ #include <stdlib.h> /* malloc, free */
+@@ -51,6 +52,25 @@ int __res_search(const char *dname, int class, int type, unsigned char *answer,
+ 	return res_search(dname, class, type, answer, anslen);
+ }
+ 
++/*
++ * Names that res_query(), ns_get32() and ns_get16() also have in glibc.
++ */
++int __res_query(const char *dname, int class, int type, unsigned char *answer,
++                int anslen)
++{
++	return res_query(dname, class, type, answer, anslen);
++}
++
++unsigned int _getlong(const unsigned char *src)
++{
++	return ns_get32(src);
++}
++
++unsigned int _getshort(const unsigned char *src)
++{
++	return ns_get16(src);
++}
++
+ int __dn_expand(const unsigned char *msg, const unsigned char *eomorig,
+ 	const unsigned char *comp_dn, char *exp_dn, int length)
+ {
+diff --git a/libgcompat/rpc.c b/libgcompat/rpc.c
+index bbd1721..1e2606a 100644
+--- a/libgcompat/rpc.c
++++ b/libgcompat/rpc.c
+@@ -136,3 +136,40 @@ out:
+ 
+ 	return ret;
+ }
++
++/*
++ * What the DES authentication of libtirpc needs: the key server, the names and
++ * the keys of NIS, and DES.  There is none of it here, and all of these fail.
++ */
++#define DESERR_HWERROR 2
++
++int cbc_crypt(char *key, char *data, unsigned int len, unsigned int mode,
++              char *ivec)
++{
++	return DESERR_HWERROR;
++}
++
++int ecb_crypt(char *key, char *data, unsigned int len, unsigned int mode)
++{
++	return DESERR_HWERROR;
++}
++
++int getnetname(char *name)
++{
++	return 0;
++}
++
++int getpublickey(const char *name, char *key)
++{
++	return 0;
++}
++
++int key_encryptsession_pk(char *name, void *key, void *des_key)
++{
++	return -1;
++}
++
++int key_gendes(void *des_key)
++{
++	return -1;
++}
+diff --git a/libgcompat/socket.c b/libgcompat/socket.c
+index 7536039..a66c879 100644
+--- a/libgcompat/socket.c
++++ b/libgcompat/socket.c
+@@ -1,8 +1,14 @@
++#define _GNU_SOURCE     /* ppoll */
+ #include <assert.h>     /* assert */
++#include <errno.h>      /* errno, EADDRINUSE, EAFNOSUPPORT */
++#include <netinet/in.h> /* sockaddr_in, htons, ntohs, IPPORT_RESERVED */
+ #include <poll.h>       /* poll, pollfd, nfds_t */
+ #include <stddef.h>     /* NULL */
++#include <stdint.h>     /* uint32_t */
+ #include <sys/socket.h> /* recv, recvfrom */
+ 
++uint32_t arc4random_uniform(uint32_t bound);
++
+ /**
+  * Found in the wild needed by libcef.  It looks like glibc moved to a
+  * pure preprocessor-based solution some time ago, but this remains for
+@@ -53,3 +59,46 @@ int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t fdslen)
+ 
+ 	return poll(fds, nfds, timeout);
+ }
++
++/**
++ * Checked version of ppoll.
++ */
++int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
++                const sigset_t *mask, size_t fdslen)
++{
++	assert((fdslen / sizeof(*fds)) >= nfds);
++
++	return ppoll(fds, nfds, timeout, mask);
++}
++
++/* the ports that bindresvport() uses; the ones below have services */
++#define FIRST_PORT 512
++#define PORTS (IPPORT_RESERVED - FIRST_PORT)
++
++/**
++ * Bind a socket to a port that only root can use.
++ */
++int bindresvport(int fd, struct sockaddr_in *sin)
++{
++	struct sockaddr_in any = {.sin_family = AF_INET};
++	unsigned int first = arc4random_uniform(PORTS);
++	unsigned int i;
++
++	if (sin == NULL) {
++		sin = &any;
++	} else if (sin->sin_family != AF_INET) {
++		errno = EAFNOSUPPORT;
++		return -1;
++	}
++	for (i = 0; i < PORTS; ++i) {
++		sin->sin_port = htons(FIRST_PORT + (first + i) % PORTS);
++		if (bind(fd, (struct sockaddr *) sin, sizeof(*sin)) == 0) {
++			return 0;
++		}
++		if (errno != EADDRINUSE) {
++			return -1;
++		}
++	}
++
++	return -1;
++}
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index 3a053f8..d20adb0 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -308,6 +308,28 @@ __dprintf_chk (int d, int flags, const char *format, ...)
+ 	return done;
+ }
+ 
++/*
++ * musl has no conversions that a program can add.  libquadmath asks for one
++ * when it is loaded, and does without it if that fails.
++ */
++int register_printf_specifier(int spec, void *function, void *arginfo)
++{
++	errno = ENOSYS;
++	return -1;
++}
++
++int register_printf_modifier(const wchar_t *str)
++{
++	errno = ENOSYS;
++	return -1;
++}
++
++int register_printf_type(void *function)
++{
++	errno = ENOSYS;
++	return -1;
++}
++
+ #ifdef WITH_OBSTACK
+ /**
+  * Print to an object that grows in an obstack.
+diff --git a/libgcompat/stdlib.c b/libgcompat/stdlib.c
+index 87d754d..426d7f0 100644
+--- a/libgcompat/stdlib.c
++++ b/libgcompat/stdlib.c
+@@ -247,3 +247,13 @@ int drand48_r(struct drand48_data *buffer, double *result)
+ 
+ 	return 0;
+ }
++
++/**
++ * Get a number from -2^31 up to 2^31 from a generator.
++ */
++int mrand48_r(struct drand48_data *buffer, long *result)
++{
++	*result = jrand48(buffer->x);
++
++	return 0;
++}
+diff --git a/libgcompat/time.c b/libgcompat/time.c
+index dbf865e..7d98f96 100644
+--- a/libgcompat/time.c
++++ b/libgcompat/time.c
+@@ -1,3 +1,5 @@
++#include <stddef.h>    /* NULL */
++#include <sys/timex.h> /* adjtimex */
+ #include <time.h>
+ 
+ size_t __strftime_l(char *restrict s, size_t n, const char *restrict f,
+@@ -15,3 +17,29 @@ time_t timelocal(struct tm *tm)
+ {
+ 	return mktime(tm);
+ }
++
++struct gnu_ntptimeval {
++	struct timeval time;
++	long maxerror;
++	long esterror;
++	long tai;
++	long reserved[4];
++};
++
++/**
++ * Get the time, and how good it is.
++ */
++int ntp_gettimex(struct gnu_ntptimeval *ntv)
++{
++	struct timex tx = {.modes = 0};
++	int state = adjtimex(&tx);
++
++	*ntv = (struct gnu_ntptimeval){
++	    .time = tx.time,
++	    .maxerror = tx.maxerror,
++	    .esterror = tx.esterror,
++	    .tai = tx.tai,
++	};
++
++	return state;
++}
+-- 
+2.56.1
+

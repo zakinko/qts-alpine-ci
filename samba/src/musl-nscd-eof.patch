@@ -1,0 +1,14 @@
+--- a/src/full_read.c
++++ b/src/full_read.c
+@@ -11,6 +11,11 @@
+ 			if(errno == EINTR) continue;
+ 			return -1;
+ 		}
++		/* the client has gone, read would return 0 for ever */
++		if(cnt == 0) {
++			errno = ECONNRESET;
++			return -1;
++		}
+ 		buf += cnt;
+ 		n -= cnt;
+ 	}

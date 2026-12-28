@@ -1,0 +1,14 @@
+#!/bin/bash
+# daemon_mgr preloads libtrash.so, the recycle bin.  It needs trashat.so after
+# it to see what Samba deletes.
+#
+# The name of the process stays the one we were started with, daemon_mgr and
+# pidof look for smbd or smbd_usb.
+dir=/usr/local/samba
+case " ${LD_PRELOAD//:/ } " in
+*/trashat.so\ *)	;;
+*/libtrash.so\ *)	export LD_PRELOAD="$LD_PRELOAD $dir/lib/trashat.so" ;;
+esac
+name=${0##*/}
+[ -x "$dir/sbin/real/$name" ] || name=smbd
+exec -a "$0" "$dir/sbin/real/$name" "$@"

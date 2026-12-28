@@ -1,0 +1,42 @@
+From 907a7f81b9f6cf4ccf9613e66e1ce24d779857a4 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:08:03 +0900
+Subject: [PATCH 14/22] pthread: close the file in pthread_getname_np
+
+Each call left a file descriptor open.
+---
+ libgcompat/pthread.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/libgcompat/pthread.c b/libgcompat/pthread.c
+index ece70ab..d11a256 100644
+--- a/libgcompat/pthread.c
++++ b/libgcompat/pthread.c
+@@ -3,7 +3,7 @@
+ #include <fcntl.h>   /* O_CLOEXEC, O_RDONLY */
+ #include <pthread.h> /* pthread_atfork */
+ #include <sched.h>   /* sched_yield, CPU_ALLOC, CPU_FREE */
+-#include <unistd.h>  /* open, read */
++#include <unistd.h>  /* close, open, read */
+ 
+ #include "alias.h" /* weak_alias */
+ 
+@@ -44,8 +44,13 @@ int pthread_getname_np(pthread_t thread, char *name, size_t len)
+ 	if (fd < 0)
+ 		return errno;
+ 	n = read(fd, name, len);
+-	if (n < 0)
+-		return errno;
++	if (n < 0) {
++		int ret = errno;
++
++		close(fd);
++		return ret;
++	}
++	close(fd);
+ 	/* If the trailing newline was not read, the buffer was too small. */
+ 	if (n == 0 || name[n - 1] != '\n')
+ 		return ERANGE;
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,47 @@
+--- a/ldso/dynlink.c
++++ b/ldso/dynlink.c
+@@ -1349,6 +1349,20 @@
+ 	p->bfs_built = 1;
+ 	for (p=head; p; p=p->next)
+ 		p->mark = 0;
++}
++
++/* A program built for glibc names the dynamic linker of glibc, which is a
++ * link to this one.  It gets the functions that only glibc has from gcompat. */
++static int is_glibc_ldso(const char *name)
++{
++	const char *base = strrchr(name, '/');
++	return !strncmp(base ? base+1 : name, "ld-linux", 8);
++}
++
++static void load_gcompat(void)
++{
++	if (!load_library("/lib/libgcompat.so.0", 0))
++		error("Error loading /lib/libgcompat.so.0: %m");
+ }
+ 
+ static void load_preload(char *s)
+@@ -1821,6 +1835,15 @@
+ 	if (!libc.secure) {
+ 		env_path = getenv("LD_LIBRARY_PATH");
+ 		env_preload = getenv("LD_PRELOAD");
++	} else {
++		/* A program that this one starts may no longer look suid.  Empty
++		 * every copy; removing them would move the end of envp. */
++		for (i=0; envp[i]; i++) {
++			if (!strncmp(envp[i], "LD_PRELOAD=", 11))
++				envp[i][11] = 0;
++			if (!strncmp(envp[i], "LD_LIBRARY_PATH=", 16))
++				envp[i][16] = 0;
++		}
+ 	}
+ 
+ 	/* Activate error handler function */
+@@ -1959,6 +1982,7 @@
+ 	/* Load preload/needed libraries, add symbols to global namespace. */
+ 	ldso.deps = (struct dso **)no_deps;
+ 	if (env_preload) load_preload(env_preload);
++	if (is_glibc_ldso(ldso.name)) load_gcompat();
+  	load_deps(&app);
+ 	for (struct dso *p=head; p; p=p->next)
+ 		add_syms(p);

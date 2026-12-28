@@ -1,0 +1,463 @@
+From 0cedf85cd5d7feae01a0a402a3586f7b28110026 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 02:19:06 +0900
+Subject: [PATCH] QTS: structures and constants that differ (regex, ftw,
+ getopt, iconv, sched, locale)
+
+---
+ Makefile            |   4 ++
+ libgcompat/ftw.c    |  79 +++++++++++++++++++++++++++++++++
+ libgcompat/getopt.c |  67 ++++++++++++++++++++++++++++
+ libgcompat/iconv.c  |  45 +++++++++++++++++++
+ libgcompat/locale.c |  23 +++++++---
+ libgcompat/regex.c  | 106 ++++++++++++++++++++++++++++++++++++++++++--
+ libgcompat/sched.c  |  27 +++++++++++
+ 7 files changed, 342 insertions(+), 9 deletions(-)
+ create mode 100644 libgcompat/ftw.c
+ create mode 100644 libgcompat/getopt.c
+ create mode 100644 libgcompat/iconv.c
+ create mode 100644 libgcompat/sched.c
+
+diff --git a/Makefile b/Makefile
+index 5316688..5c7837f 100644
+--- a/Makefile
++++ b/Makefile
+@@ -10,8 +10,11 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/execinfo.c		\
+ 	libgcompat/fcntl.c		\
+ 	libgcompat/fenv.c		\
++	libgcompat/ftw.c		\
++	libgcompat/getopt.c		\
+ 	libgcompat/gnulib.c		\
+ 	libgcompat/grp.c		\
++	libgcompat/iconv.c		\
+ 	libgcompat/internal.c		\
+ 	libgcompat/isoc23.c		\
+ 	libgcompat/locale.c		\
+@@ -29,6 +32,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/resolv.c		\
+ 	libgcompat/resource.c		\
+ 	libgcompat/rpc.c		\
++	libgcompat/sched.c		\
+ 	libgcompat/setjmp.c		\
+ 	libgcompat/signal.c		\
+ 	libgcompat/socket.c		\
+diff --git a/libgcompat/ftw.c b/libgcompat/ftw.c
+new file mode 100644
+index 0000000..9b1ddcd
+--- /dev/null
++++ b/libgcompat/ftw.c
+@@ -0,0 +1,79 @@
++#include <dlfcn.h>  /* dlsym, RTLD_NEXT */
++#include <errno.h>  /* EINVAL, errno */
++#include <ftw.h>    /* struct FTW, FTW_* */
++#include <stddef.h> /* NULL */
++
++#include "alias.h" /* alias */
++
++/* with this flag, glibc looks at the return value of the function */
++#define FTW_ACTIONRETVAL 16
++
++typedef int (*ftw_function)(const char *, const struct stat *, int);
++typedef int (*nftw_function)(const char *, const struct stat *, int,
++                             struct FTW *);
++
++/* the function of the caller, which can walk through another tree itself */
++static __thread ftw_function ftw_caller;
++static __thread nftw_function nftw_caller;
++
++/*
++ * The types of files start with 0 in glibc, and with 1 in musl.
++ */
++static int call_nftw(const char *path, const struct stat *st, int type,
++                     struct FTW *level)
++{
++	return nftw_caller(path, st, type - FTW_F, level);
++}
++
++static int call_ftw(const char *path, const struct stat *st, int type,
++                    struct FTW *level)
++{
++	/* a link to nowhere is a file that cannot be looked at */
++	return ftw_caller(path, st, (type == FTW_SLN ? FTW_NS : type) - FTW_F);
++}
++
++static int walk(const char *path, nftw_function function, int fd_limit,
++                int flags)
++{
++	int (*real)(const char *, nftw_function, int, int) =
++	    (int (*)(const char *, nftw_function, int, int))
++	    dlsym(RTLD_NEXT, "nftw");
++
++	if (real == NULL || (flags & FTW_ACTIONRETVAL)) {
++		errno = EINVAL;
++		return -1;
++	}
++
++	return real(path, function, fd_limit, flags);
++}
++
++/**
++ * Walk through a file tree.
++ */
++int nftw(const char *path, nftw_function function, int fd_limit, int flags)
++{
++	nftw_function outer = nftw_caller;
++	int ret;
++
++	nftw_caller = function;
++	ret = walk(path, call_nftw, fd_limit, flags);
++	nftw_caller = outer;
++
++	return ret;
++}
++#undef nftw64
++alias(nftw, nftw64);
++
++int ftw(const char *path, ftw_function function, int fd_limit)
++{
++	ftw_function outer = ftw_caller;
++	int ret;
++
++	ftw_caller = function;
++	ret = walk(path, call_ftw, fd_limit, 0);
++	ftw_caller = outer;
++
++	return ret;
++}
++#undef ftw64
++alias(ftw, ftw64);
+diff --git a/libgcompat/getopt.c b/libgcompat/getopt.c
+new file mode 100644
+index 0000000..d14d7f3
+--- /dev/null
++++ b/libgcompat/getopt.c
+@@ -0,0 +1,67 @@
++#include <getopt.h> /* optreset */
++#include <stddef.h> /* NULL */
++#include <stdlib.h> /* getenv */
++#include <unistd.h> /* getopt, optind */
++
++/* the function of musl, which stops at the first other argument */
++int __posix_getopt(int argc, char *const argv[], const char *optstring);
++
++/**
++ * Get the next option.
++ *
++ * In glibc the options can come after the other arguments, which are moved to
++ * the end.  In musl that is so with getopt_long() only.
++ */
++int getopt(int argc, char *const argv[], const char *optstring)
++{
++	char **args = (char **) argv;
++	int first, i, reset, ret;
++
++	if (optstring[0] == '+' || optstring[0] == '-' ||
++	    getenv("POSIXLY_CORRECT") != NULL) {
++		return __posix_getopt(argc, argv, optstring);
++	}
++	reset = optind == 0 || optreset;
++	first = reset ? 1 : optind;
++	for (i = first; i < argc && args[i] != NULL; ++i) {
++		if (args[i][0] == '-' && args[i][1] != '\0') {
++			break;
++		}
++	}
++	if (i >= argc || args[i] == NULL) {
++		if (reset) {
++			optind = 1;
++		}
++		return -1;
++	}
++	if (reset) {
++		/* this starts at the second argument that it is given */
++		char *before = args[i - 1];
++
++		args[i - 1] = args[0];
++		ret = __posix_getopt(argc - i + 1, argv + i - 1, optstring);
++		args[i - 1] = before;
++		optind += i - 1;
++	} else {
++		optind = i;
++		ret = __posix_getopt(argc, argv, optstring);
++	}
++	/* one too many if the argument of the last option is missing */
++	if (optind > argc) {
++		optind = argc;
++	}
++	/* move what was used in front of what was skipped */
++	for (; i > first && i < optind; ++i, ++first) {
++		char *used = args[i];
++
++		for (int j = i; j > first; --j) {
++			args[j] = args[j - 1];
++		}
++		args[first] = used;
++	}
++	if (first < i && optind == i) {
++		optind = first;
++	}
++
++	return ret;
++}
+diff --git a/libgcompat/iconv.c b/libgcompat/iconv.c
+new file mode 100644
+index 0000000..b38a72d
+--- /dev/null
++++ b/libgcompat/iconv.c
+@@ -0,0 +1,45 @@
++#include <dlfcn.h>  /* dlsym, RTLD_NEXT */
++#include <errno.h>  /* EINVAL, errno */
++#include <iconv.h>  /* iconv_t */
++#include <stddef.h> /* NULL, size_t */
++#include <string.h> /* memcpy, strstr */
++
++/**
++ * Copy the name of a character set without the suffixes of glibc.
++ */
++static int copy_name(char *buf, size_t size, const char *name)
++{
++	const char *suffix = strstr(name, "//");
++	size_t len = suffix != NULL ? (size_t) (suffix - name) : strlen(name);
++
++	if (len >= size) {
++		return -1;
++	}
++	memcpy(buf, name, len);
++	buf[len] = '\0';
++
++	return 0;
++}
++
++/**
++ * Open a conversion of character sets.
++ *
++ * glibc takes "//TRANSLIT" and "//IGNORE" after the name, for characters which
++ * the new set does not have.  musl always puts a '*' in their place, which is
++ * the nearest to both.
++ */
++iconv_t iconv_open(const char *to, const char *from)
++{
++	iconv_t (*real)(const char *, const char *) =
++	    (iconv_t (*)(const char *, const char *))
++	    dlsym(RTLD_NEXT, "iconv_open");
++	char to_name[64], from_name[64];
++
++	if (real == NULL || copy_name(to_name, sizeof(to_name), to) != 0 ||
++	    copy_name(from_name, sizeof(from_name), from) != 0) {
++		errno = EINVAL;
++		return (iconv_t) -1;
++	}
++
++	return real(to_name, from_name);
++}
+diff --git a/libgcompat/locale.c b/libgcompat/locale.c
+index 9c4ee28..80f015d 100644
+--- a/libgcompat/locale.c
++++ b/libgcompat/locale.c
+@@ -1,4 +1,5 @@
+ #include <dlfcn.h>
++#include <locale.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <stdbool.h>
+@@ -23,7 +24,7 @@ const unsigned short **__ctype_b_loc(void);
+ const int32_t **__ctype_tolower_loc(void);
+ const int32_t **__ctype_toupper_loc(void);
+ 
+-struct glibc_locale *__newlocale(int mask, const char *name, locale_t base) {
++locale_t __newlocale(int mask, const char *name, locale_t base) {
+ 	struct glibc_locale *ret = (void*)base;
+ 	if(ret == NULL) {
+ 		ret = calloc(1, sizeof(struct glibc_locale));
+@@ -42,16 +43,26 @@ struct glibc_locale *__newlocale(int mask, const char *name, locale_t base) {
+ 	ret->__names[0] = "C";
+ 	for(int i = 1; i < 13; i++) ret->__names[i] = ret->__names[0];
+ 
+-	return ret;
++	return (locale_t) ret;
+ }
+ 
+ alias(__newlocale, newlocale);
+ 
+-void *__duplocale(struct glibc_locale *loc) {
+-	struct glibc_locale *ret = malloc(sizeof *ret);
++locale_t __duplocale(locale_t loc) {
++	struct glibc_locale *ret;
++	if(loc == LC_GLOBAL_LOCALE) {
++		/* not a pointer; make one that is like the current locale */
++		locale_t copy = NULL;
++		for(int i = LC_CTYPE; i < LC_ALL; i++) {
++			copy = __newlocale(1 << i, setlocale(i, NULL), copy);
++			if(!copy) return NULL;
++		}
++		return copy;
++	}
++	ret = malloc(sizeof *ret);
+ 	if(!ret) return NULL;
+-	*ret = *loc;
+-	return ret;
++	*ret = *(struct glibc_locale *) loc;
++	return (locale_t) ret;
+ }
+ 
+ alias(__duplocale, duplocale);
+diff --git a/libgcompat/regex.c b/libgcompat/regex.c
+index 68fb367..fb649de 100644
+--- a/libgcompat/regex.c
++++ b/libgcompat/regex.c
+@@ -1,7 +1,106 @@
++#include <dlfcn.h>  /* dlsym, RTLD_NEXT */
+ #include <regex.h>  /* regcomp, regexec */
+ #include <stdbool.h> /* bool */
+-#include <stdlib.h> /* free, malloc */
+-#include <string.h> /* memchr, memcpy, strchr */
++#include <stdlib.h> /* calloc, free, malloc */
++#include <string.h> /* memchr, memcpy, strchr, strlen */
++
++/* the offsets are int in glibc, and long in musl */
++struct glibc_regmatch {
++	int rm_so;
++	int rm_eo;
++};
++
++/* a flag of glibc: the string is what the first match says */
++#define REG_STARTEND 4
++
++typedef int (*regexec_t)(const regex_t *, const char *, size_t, regmatch_t *,
++                         int);
++
++static int musl_regexec(const regex_t *compiled, const char *string,
++                        size_t nmatch, regmatch_t *match, int flags)
++{
++	static regexec_t real;
++
++	if (real == NULL) {
++		real = (regexec_t) dlsym(RTLD_NEXT, "regexec");
++	}
++
++	return real(compiled, string, nmatch, match, flags);
++}
++
++/**
++ * Compile a pattern.
++ *
++ * The number of groups is in another place in the structure of glibc.
++ */
++int regcomp(regex_t *restrict compiled, const char *restrict pattern, int flags)
++{
++	int (*real)(regex_t *, const char *, int) =
++	    (int (*)(regex_t *, const char *, int)) dlsym(RTLD_NEXT, "regcomp");
++	int ret = real(compiled, pattern, flags);
++
++	if (ret == 0) {
++		compiled->__nsub2 = compiled->re_nsub;
++	}
++
++	return ret;
++}
++
++/**
++ * Match a string against a pattern.
++ */
++int regexec(const regex_t *restrict compiled, const char *restrict string,
++            size_t nmatch, regmatch_t *restrict result, int flags)
++{
++	struct glibc_regmatch *out = (struct glibc_regmatch *) result;
++	regmatch_t few[10], *match = few;
++	char *copy = NULL;
++	int start = 0;
++	int ret = REG_ESPACE;
++
++	if (flags & REG_STARTEND) {
++		size_t len;
++
++		start = out[0].rm_so;
++		if (start < 0 || out[0].rm_eo < start) {
++			return REG_NOMATCH;
++		}
++		len = out[0].rm_eo - start;
++		copy = malloc(len + 1);
++		if (copy == NULL) {
++			return REG_ESPACE;
++		}
++		memcpy(copy, string + start, len);
++		copy[len] = '\0';
++		string = copy;
++		flags &= ~REG_STARTEND;
++	}
++	if (nmatch > sizeof(few) / sizeof(*few)) {
++		match = calloc(nmatch, sizeof(*match));
++		if (match == NULL) {
++			goto out;
++		}
++	}
++	/* it does not set them if the pattern was compiled with REG_NOSUB */
++	for (size_t i = 0; i < nmatch; ++i) {
++		match[i].rm_so = -2;
++	}
++	ret = musl_regexec(compiled, string, nmatch, match, flags);
++	for (size_t i = 0; ret == 0 && i < nmatch; ++i) {
++		if (match[i].rm_so == -2) {
++			break;
++		}
++		out[i].rm_so = match[i].rm_so < 0 ? -1 : match[i].rm_so + start;
++		out[i].rm_eo = match[i].rm_so < 0 ? -1 : match[i].rm_eo + start;
++	}
++	if (match != few) {
++		free(match);
++	}
++out:
++	free(copy);
++
++	return ret;
++}
+ 
+ /* the default, which is the syntax of Emacs */
+ unsigned long re_syntax_options;
+@@ -120,7 +219,8 @@ int re_match(regex_t *compiled, const char *string, int length, int start,
+ 	memcpy(copy, string + start, length);
+ 	copy[length] = '\0';
+ 	/* the leftmost match is the one at the start, if there is one there */
+-	result = regexec(compiled, copy, 1, &match, start > 0 ? REG_NOTBOL : 0);
++	result = musl_regexec(compiled, copy, 1, &match,
++	                      start > 0 ? REG_NOTBOL : 0);
+ 	free(copy);
+ 	if (result != 0) {
+ 		return result == REG_NOMATCH ? -1 : -2;
+diff --git a/libgcompat/sched.c b/libgcompat/sched.c
+new file mode 100644
+index 0000000..3bc4006
+--- /dev/null
++++ b/libgcompat/sched.c
+@@ -0,0 +1,27 @@
++#include <sched.h>       /* struct sched_param */
++#include <sys/syscall.h> /* SYS_sched_* */
++#include <unistd.h>      /* syscall */
++
++/*
++ * Linux has the scheduling parameters of a thread, not of a process.  musl
++ * refuses these calls for that reason, and glibc documents it.
++ */
++int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param)
++{
++	return syscall(SYS_sched_setscheduler, pid, policy, param);
++}
++
++int sched_getscheduler(pid_t pid)
++{
++	return syscall(SYS_sched_getscheduler, pid);
++}
++
++int sched_setparam(pid_t pid, const struct sched_param *param)
++{
++	return syscall(SYS_sched_setparam, pid, param);
++}
++
++int sched_getparam(pid_t pid, struct sched_param *param)
++{
++	return syscall(SYS_sched_getparam, pid, param);
++}
+-- 
+2.54.0 (Apple Git-157)
+

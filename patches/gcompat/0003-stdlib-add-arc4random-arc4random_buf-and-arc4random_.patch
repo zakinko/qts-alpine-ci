@@ -1,0 +1,97 @@
+From 1616f2caced9cdcb026133197edcbfee5a3d3a4a Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 22:56:09 +0900
+Subject: [PATCH 03/22] stdlib: add arc4random, arc4random_buf and
+ arc4random_uniform
+
+They are in glibc since 2.36.
+---
+ libgcompat/stdlib.c | 71 +++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 65 insertions(+), 6 deletions(-)
+
+diff --git a/libgcompat/stdlib.c b/libgcompat/stdlib.c
+index 2d3e5f7..2a0d32c 100644
+--- a/libgcompat/stdlib.c
++++ b/libgcompat/stdlib.c
+@@ -1,9 +1,12 @@
+-#include <assert.h> /* assert */
+-#include <limits.h> /* PATH_MAX */
+-#include <locale.h> /* locale_t */
+-#include <stddef.h> /* NULL, size_t */
+-#include <stdlib.h> /* getenv, realpath, strto* */
+-#include <unistd.h> /* get*id */
++#include <assert.h>     /* assert */
++#include <errno.h>      /* errno, EINTR */
++#include <limits.h>     /* PATH_MAX */
++#include <locale.h>     /* locale_t */
++#include <stddef.h>     /* NULL, size_t */
++#include <stdint.h>     /* uint32_t */
++#include <stdlib.h>     /* abort, getenv, realpath, strto* */
++#include <sys/syscall.h> /* SYS_getrandom */
++#include <unistd.h>     /* get*id, syscall */
+ 
+ #include "alias.h"
+ 
+@@ -134,3 +137,59 @@ unsigned long long strtouq(const char *nptr, char **endptr, int base)
+ {
+ 	return strtoull(nptr, endptr, base);
+ }
++
++/**
++ * Fill a buffer with random bytes.
++ *
++ * There is no way to report an error, so do not return without them.  As in
++ * glibc nothing is kept for the next call, which a fork() would duplicate, and
++ * this is not a cancellation point, which getrandom() would be.
++ */
++void arc4random_buf(void *buf, size_t n)
++{
++	unsigned char *p = buf;
++	int saved = errno;
++
++	while (n > 0) {
++		ssize_t ret = syscall(SYS_getrandom, p, n, 0);
++
++		if (ret > 0) {
++			p += ret;
++			n -= ret;
++		} else if (ret == 0 || errno != EINTR) {
++			abort();
++		}
++	}
++	errno = saved;
++}
++
++/**
++ * Return a random number.
++ */
++uint32_t arc4random(void)
++{
++	uint32_t value;
++
++	arc4random_buf(&value, sizeof(value));
++
++	return value;
++}
++
++/**
++ * Return a random number below bound, each one as likely as the others.
++ */
++uint32_t arc4random_uniform(uint32_t bound)
++{
++	uint32_t value, skip;
++
++	if (bound < 2) {
++		return 0;
++	}
++	/* 2^32 % bound: that many values would come up once too often */
++	skip = -bound % bound;
++	do {
++		value = arc4random();
++	} while (value < skip);
++
++	return value % bound;
++}
+-- 
+2.54.0 (Apple Git-157)
+

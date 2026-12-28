@@ -1,0 +1,35 @@
+From 95b4e20a725de9f5b8c01eb2714b279146428fb2 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 22:56:43 +0900
+Subject: [PATCH 04/22] string: add memset_explicit
+
+---
+ libgcompat/string.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/libgcompat/string.c b/libgcompat/string.c
+index 162d94c..37e8c49 100644
+--- a/libgcompat/string.c
++++ b/libgcompat/string.c
+@@ -95,6 +95,18 @@ void __explicit_bzero_chk(void *s, size_t n, size_t buflen)
+ 	explicit_bzero(s, n);
+ }
+ 
++/**
++ * Fill memory, even if nobody reads it afterwards.
++ */
++void *memset_explicit(void *s, int c, size_t n)
++{
++	memset(s, c, n);
++	/* the compiler has to assume that this reads it, as in musl */
++	__asm__ __volatile__("" : : "r"(s) : "memory");
++
++	return s;
++}
++
+ /**
+  * Find byte in memory.
+  *
+-- 
+2.54.0 (Apple Git-157)
+

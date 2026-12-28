@@ -1,0 +1,651 @@
+From a358c3a6512141ffbb9e211a0658eee7a7efbff1 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:17:15 +0900
+Subject: [PATCH 22/22] Add other functions that the programs of QTS use
+
+---
+ Makefile             |  3 ++
+ libgcompat/error.c   | 27 +++++++++++++++++
+ libgcompat/fcntl.c   | 11 +++++++
+ libgcompat/isoc23.c  | 25 +++++++++++++++
+ libgcompat/malloc.c  | 20 ++++++++++++
+ libgcompat/math.c    |  8 +++++
+ libgcompat/pthread.c |  8 +++++
+ libgcompat/pwd.c     | 29 ++++++++++++++++++
+ libgcompat/resolv.c  | 16 ++++++++++
+ libgcompat/signal.c  | 72 +++++++++++++++++++++++++++++++++++++++++++-
+ libgcompat/stdio.c   | 37 +++++++++++++++++++++++
+ libgcompat/stdlib.c  | 60 ++++++++++++++++++++++++++++++++++++
+ libgcompat/string.c  | 20 ++++++++++++
+ libgcompat/unistd.c  | 59 ++++++++++++++++++++++++++++++++++++
+ libgcompat/utmp.c    | 18 ++++++++++-
+ libgcompat/wchar.c   |  8 +++++
+ 16 files changed, 419 insertions(+), 2 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index 2c485ce..542b1d7 100644
+--- a/Makefile
++++ b/Makefile
+@@ -2,6 +2,7 @@ LIBGCOMPAT_INCLUDE = \
+ 	libgcompat/alias.h \
+ 	libgcompat/internal.h
+ LIBGCOMPAT_SRC = \
++	libgcompat/argz.c		\
+ 	libgcompat/ctype.c		\
+ 	libgcompat/cxx_thread.c		\
+ 	libgcompat/dlfcn.c		\
+@@ -18,6 +19,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/math.c		\
+ 	libgcompat/misc.c		\
+ 	libgcompat/netdb.c		\
++	libgcompat/netgroup.c		\
+ 	libgcompat/pthread.c		\
+ 	libgcompat/pwd.c		\
+ 	libgcompat/random_r.c		\
+@@ -25,6 +27,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/realpath.c		\
+ 	libgcompat/resolv.c		\
+ 	libgcompat/resource.c		\
++	libgcompat/rpc.c		\
+ 	libgcompat/setjmp.c		\
+ 	libgcompat/signal.c		\
+ 	libgcompat/socket.c		\
+diff --git a/libgcompat/error.c b/libgcompat/error.c
+index 7a76c10..af7b1f5 100644
+--- a/libgcompat/error.c
++++ b/libgcompat/error.c
+@@ -29,3 +29,30 @@ void error(int status, int errnum, const char *format, ...)
+ 		exit(status);
+ 	}
+ }
++
++/**
++ * Print an error message for a line of a file.
++ */
++void error_at_line(int status, int errnum, const char *filename,
++                   unsigned int linenum, const char *format, ...)
++{
++	va_list ap;
++
++	fflush(stdout);
++	fprintf(stderr, "%s:", program_invocation_name);
++	if (filename != NULL) {
++		fprintf(stderr, "%s:%u: ", filename, linenum);
++	} else {
++		fputc(' ', stderr);
++	}
++	va_start(ap, format);
++	vfprintf(stderr, format, ap);
++	va_end(ap);
++	if (errnum != 0) {
++		fprintf(stderr, ": %s", strerror(errnum));
++	}
++	fputc('\n', stderr);
++	if (status != 0) {
++		exit(status);
++	}
++}
+diff --git a/libgcompat/fcntl.c b/libgcompat/fcntl.c
+index 9299981..c4b14f9 100644
+--- a/libgcompat/fcntl.c
++++ b/libgcompat/fcntl.c
+@@ -1,3 +1,4 @@
++#include <assert.h>	/* assert */
+ #include <fcntl.h>	/* posix_fallocate */
+ 
+ typedef long long off64_t;
+@@ -9,3 +10,13 @@ int posix_fallocate64(int fd, off64_t offset, off64_t len)
+ {
+ 	return posix_fallocate(fd, offset, len);
+ }
++
++/**
++ * Open a file relative to a directory, without a mode.
++ */
++int __openat_2(int fd, const char *path, int oflag)
++{
++	assert(!(oflag & O_CREAT));
++
++	return openat(fd, path, oflag);
++}
+diff --git a/libgcompat/isoc23.c b/libgcompat/isoc23.c
+index 8f0129b..aae17ea 100644
+--- a/libgcompat/isoc23.c
++++ b/libgcompat/isoc23.c
+@@ -5,6 +5,7 @@
+ #include <stdarg.h>   /* va_list, va_start, va_end */
+ #include <stdio.h>    /* FILE, v*scanf */
+ #include <stdlib.h>   /* strto* */
++#include <wchar.h>    /* wcsto* */
+ 
+ /*
+  * glibc 2.38 and later have programs built as C23 or with _GNU_SOURCE call
+@@ -165,3 +166,27 @@ int __isoc23_sscanf(const char *s, const char *format, ...)
+ 
+ 	return ret;
+ }
++
++/*
++ * The wide strings do not get the "0b" prefix, as it is with scanf().
++ */
++long __isoc23_wcstol(const wchar_t *nptr, wchar_t **endptr, int base)
++{
++	return wcstol(nptr, endptr, base);
++}
++
++unsigned long __isoc23_wcstoul(const wchar_t *nptr, wchar_t **endptr, int base)
++{
++	return wcstoul(nptr, endptr, base);
++}
++
++long long __isoc23_wcstoll(const wchar_t *nptr, wchar_t **endptr, int base)
++{
++	return wcstoll(nptr, endptr, base);
++}
++
++unsigned long long __isoc23_wcstoull(const wchar_t *nptr, wchar_t **endptr,
++                                     int base)
++{
++	return wcstoull(nptr, endptr, base);
++}
+diff --git a/libgcompat/malloc.c b/libgcompat/malloc.c
+index bfeb0e2..a2168b7 100644
+--- a/libgcompat/malloc.c
++++ b/libgcompat/malloc.c
+@@ -112,3 +112,23 @@ void muntrace(void)
+ 	/* Not implemented on purpose. */
+ 	return;
+ }
++
++/* mallinfo with a type that is large enough */
++struct mallinfo2 {
++	size_t fields[10];
++};
++
++struct mallinfo2 mallinfo2(void)
++{
++	struct mallinfo2 info;
++	memset(&info, 0, sizeof(info));
++	return info;
++}
++
++/**
++ * Tune malloc(), which only takes hints and always works in glibc.
++ */
++int mallopt(int param, int value)
++{
++	return 1;
++}
+diff --git a/libgcompat/math.c b/libgcompat/math.c
+index ce567ef..f24e1ad 100644
+--- a/libgcompat/math.c
++++ b/libgcompat/math.c
+@@ -1179,3 +1179,11 @@ long double __ynl_finite(int n, long double x)
+ 	return res;
+ }
+ #endif
++
++/**
++ * The logarithm of the gamma function, by its old name.
++ */
++double gamma(double x)
++{
++	return lgamma(x);
++}
+diff --git a/libgcompat/pthread.c b/libgcompat/pthread.c
+index d11a256..a6c9c25 100644
+--- a/libgcompat/pthread.c
++++ b/libgcompat/pthread.c
+@@ -110,3 +110,11 @@ int __pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
+ {
+ 	return pthread_key_create(key, destructor);
+ }
++
++/**
++ * Prefer readers or writers, a hint that musl does not have.
++ */
++int pthread_rwlockattr_setkind_np(pthread_rwlockattr_t *attr, int kind)
++{
++	return kind < 0 || kind > 2 ? EINVAL : 0;
++}
+diff --git a/libgcompat/pwd.c b/libgcompat/pwd.c
+index caadbf2..37b1636 100644
+--- a/libgcompat/pwd.c
++++ b/libgcompat/pwd.c
+@@ -5,6 +5,7 @@
+ #include <errno.h>   /* ENOENT, ENOMEM, ERANGE */
+ #include <pthread.h> /* pthread_mutex_* */
+ #include <pwd.h>     /* fgetpwent, getpwent, struct passwd */
++#include <shadow.h>  /* fgetspent, struct spwd */
+ #include <stddef.h>  /* NULL, size_t */
+ #include <stdio.h>   /* FILE, fseeko, ftello */
+ #include <stdlib.h>  /* free, malloc */
+@@ -170,3 +171,31 @@ void endpwent(void)
+ {
+ 	rewind_pwent("endpwent");
+ }
++
++/**
++ * Parse a line of the shadow file.
++ */
++struct spwd *sgetspent(const char *line)
++{
++	static struct spwd sp;
++	static char *buf;
++	struct spwd *entry = NULL;
++	FILE *stream;
++
++	free(buf);
++	/* fgetspent() takes the last character for the end of the line */
++	if (asprintf(&buf, "%s\n", line) < 0) {
++		buf = NULL;
++		return NULL;
++	}
++	stream = fmemopen(buf, strlen(buf), "r");
++	if (stream != NULL) {
++		entry = fgetspent(stream);
++		fclose(stream);
++	}
++	if (entry != NULL) {
++		sp = *entry;
++	}
++
++	return entry != NULL ? &sp : NULL;
++}
+diff --git a/libgcompat/resolv.c b/libgcompat/resolv.c
+index 5c252c3..ed4a161 100644
+--- a/libgcompat/resolv.c
++++ b/libgcompat/resolv.c
+@@ -80,3 +80,19 @@ int __res_nquery(res_state statep, const char *dname, int class, int type,
+ 	return rc;
+ }
+ weak_alias(__res_nquery, res_nquery);
++
++int __res_nsearch(res_state statp, const char *dname, int class, int type,
++	unsigned char *answer, int anslen)
++{
++	/* musl does not use the state, and this name is the only one it tries */
++	return statp == NULL ? -1 : res_search(dname, class, type, answer, anslen);
++}
++weak_alias(__res_nsearch, res_nsearch);
++
++/**
++ * Choose the sources of a database, which are fixed in musl.
++ */
++int __nss_configure_lookup(const char *database, const char *service)
++{
++	return 0;
++}
+diff --git a/libgcompat/signal.c b/libgcompat/signal.c
+index 17e5443..c29da67 100644
+--- a/libgcompat/signal.c
++++ b/libgcompat/signal.c
+@@ -1,4 +1,6 @@
+-#include <signal.h> /* sigpause */
++#define _GNU_SOURCE /* SIGSTKFLT, SIGPOLL */
++#include <signal.h> /* sig* */
++#include <stddef.h> /* NULL, size_t */
+ 
+ /**
+  * Remove a signal from the signal mask and suspend the thread.
+@@ -9,3 +11,71 @@ int __xpg_sigpause(int sig)
+ {
+ 	return sigpause(sig);
+ }
++
++/**
++ * Set the signal mask, for the signals 1 to 32 only as in BSD.
++ */
++int sigsetmask(int mask)
++{
++	sigset_t new, old;
++	int ret = 0;
++
++	sigemptyset(&new);
++	for (int i = 0; i < 32; ++i) {
++		if ((unsigned int) mask >> i & 1) {
++			sigaddset(&new, i + 1);
++		}
++	}
++	if (sigprocmask(SIG_SETMASK, &new, &old) != 0) {
++		return -1;
++	}
++	for (int i = 0; i < 32; ++i) {
++		if (sigismember(&old, i + 1) == 1) {
++			ret |= 1U << i;
++		}
++	}
++
++	return ret;
++}
++
++/**
++ * Get the signal mask, for the signals 1 to 32 only as in BSD.
++ */
++int siggetmask(void)
++{
++	sigset_t old;
++	int ret = 0;
++
++	sigprocmask(SIG_BLOCK, NULL, &old);
++	for (int i = 0; i < 32; ++i) {
++		if (sigismember(&old, i + 1) == 1) {
++			ret |= 1U << i;
++		}
++	}
++
++	return ret;
++}
++
++/**
++ * Get the name of a signal without "SIG".
++ */
++const char *sigabbrev_np(int sig)
++{
++	static const char *const names[] = {
++		[SIGHUP] = "HUP",       [SIGINT] = "INT",     [SIGQUIT] = "QUIT",
++		[SIGILL] = "ILL",       [SIGTRAP] = "TRAP",   [SIGABRT] = "ABRT",
++		[SIGBUS] = "BUS",       [SIGFPE] = "FPE",     [SIGKILL] = "KILL",
++		[SIGUSR1] = "USR1",     [SIGSEGV] = "SEGV",   [SIGUSR2] = "USR2",
++		[SIGPIPE] = "PIPE",     [SIGALRM] = "ALRM",   [SIGTERM] = "TERM",
++		[SIGSTKFLT] = "STKFLT", [SIGCHLD] = "CHLD",   [SIGCONT] = "CONT",
++		[SIGSTOP] = "STOP",     [SIGTSTP] = "TSTP",   [SIGTTIN] = "TTIN",
++		[SIGTTOU] = "TTOU",     [SIGURG] = "URG",     [SIGXCPU] = "XCPU",
++		[SIGXFSZ] = "XFSZ",     [SIGVTALRM] = "VTALRM", [SIGPROF] = "PROF",
++		[SIGWINCH] = "WINCH",   [SIGPOLL] = "POLL",   [SIGPWR] = "PWR",
++		[SIGSYS] = "SYS"
++	};
++
++	return sig > 0 && (size_t) sig < sizeof(names) / sizeof(*names)
++	    ? names[sig]
++	    : NULL;
++}
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index f120849..9af76bd 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -6,10 +6,17 @@
+ #include <stdarg.h> /* va_list, va_start, va_end */
+ #include <stddef.h> /* NULL, size_t */
+ #include <stdio.h>  /* feof, fgets, fopen, fread, puts, v*printf */
++#include <stdlib.h> /* free, malloc */
+ #include <string.h> /* strcmp */
+ 
+ #include "internal.h" /* GCOMPAT__check_format */
+ 
++#ifdef WITH_OBSTACK
++#include <obstack.h> /* obstack_grow */
++#define obstack_chunk_alloc malloc
++#define obstack_chunk_free free
++#endif
++
+ int __vasprintf_chk(char **strp, int flag, const char *format, va_list ap);
+ int __vfprintf_chk(FILE *stream, int flag, const char *format, va_list ap);
+ int __vsnprintf_chk(char *s, size_t n, int flag, size_t slen,
+@@ -300,3 +307,33 @@ __dprintf_chk (int d, int flags, const char *format, ...)
+ 
+ 	return done;
+ }
++
++#ifdef WITH_OBSTACK
++/**
++ * Print to an object that grows in an obstack.
++ */
++int obstack_vprintf(struct obstack *obstack, const char *format, va_list ap)
++{
++	char *s;
++	int ret = vasprintf(&s, format, ap);
++
++	if (ret >= 0) {
++		obstack_grow(obstack, s, ret);
++		free(s);
++	}
++
++	return ret;
++}
++
++int obstack_printf(struct obstack *obstack, const char *format, ...)
++{
++	int ret;
++	va_list ap;
++
++	va_start(ap, format);
++	ret = obstack_vprintf(obstack, format, ap);
++	va_end(ap);
++
++	return ret;
++}
++#endif
+diff --git a/libgcompat/stdlib.c b/libgcompat/stdlib.c
+index 19a2f7a..87d754d 100644
+--- a/libgcompat/stdlib.c
++++ b/libgcompat/stdlib.c
+@@ -1,6 +1,7 @@
+ #define _GNU_SOURCE      /* secure_getenv */
+ #include <assert.h>      /* assert */
+ #include <errno.h>       /* errno, EINTR */
++#include <fcntl.h>       /* O_RDWR */
+ #include <limits.h>      /* PATH_MAX */
+ #include <locale.h>      /* locale_t */
+ #include <stddef.h>      /* NULL, size_t */
+@@ -187,3 +188,62 @@ uint32_t arc4random_uniform(uint32_t bound)
+ 
+ 	return value % bound;
+ }
++
++/**
++ * Tell whether a response is yes (1), no (0) or neither (-1).
++ */
++int rpmatch(const char *response)
++{
++	switch (response[0]) {
++	case 'y':
++	case 'Y':
++		return 1;
++	case 'n':
++	case 'N':
++		return 0;
++	default:
++		return -1;
++	}
++}
++
++/**
++ * Open a new pseudoterminal.
++ */
++int getpt(void)
++{
++	return posix_openpt(O_RDWR);
++}
++
++/* The generators of the *rand48() functions, without static data. */
++struct drand48_data {
++	unsigned short x[3];
++	unsigned short old_x[3];
++	unsigned short c;
++	unsigned short init;
++	unsigned long long a;
++};
++
++/**
++ * Seed a generator.
++ */
++int srand48_r(long seed, struct drand48_data *buffer)
++{
++	buffer->x[0] = 0x330e;
++	buffer->x[1] = seed;
++	buffer->x[2] = (unsigned long) seed >> 16;
++	buffer->a = 0x5deece66dULL;
++	buffer->c = 0xb;
++	buffer->init = 1;
++
++	return 0;
++}
++
++/**
++ * Get a number from 0.0 up to 1.0 from a generator.
++ */
++int drand48_r(struct drand48_data *buffer, double *result)
++{
++	*result = erand48(buffer->x);
++
++	return 0;
++}
+diff --git a/libgcompat/string.c b/libgcompat/string.c
+index 4ff70b7..4963fce 100644
+--- a/libgcompat/string.c
++++ b/libgcompat/string.c
+@@ -350,3 +350,23 @@ char *strfry(char *s)
+ 
+ 	return s;
+ }
++
++/**
++ * Copy a string to a buffer of a given size, with buffer overflow checking.
++ */
++size_t __strlcpy_chk(char *dest, const char *src, size_t n, size_t destlen)
++{
++	assert(destlen >= n);
++
++	return strlcpy(dest, src, n);
++}
++
++/**
++ * Append a string in a buffer of a given size, with buffer overflow checking.
++ */
++size_t __strlcat_chk(char *dest, const char *src, size_t n, size_t destlen)
++{
++	assert(destlen >= n);
++
++	return strlcat(dest, src, n);
++}
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index 712c701..3f79c03 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -1,5 +1,6 @@
+ 
+ #include <assert.h> /* assert */
++#include <dirent.h> /* opendir, readdir, closedir, dirfd */
+ #include <fcntl.h>  /* O_CREAT */
+ #include <limits.h> /* PATH_MAX */
+ #include <stddef.h> /* NULL, size_t */
+@@ -9,6 +10,7 @@
+ #include <stdlib.h> /* calloc, free */
+ #include <dlfcn.h>  /* dlsym */
+ #include <string.h> /* strcmp */
++#include <sys/stat.h>    /* fstat, S_IFMT */
+ #include <sys/syscall.h> /* SYS_close_range */
+ 
+ #include "alias.h" /* alias */
+@@ -344,3 +346,60 @@ int close_range(unsigned int first, unsigned int last, int flags)
+ {
+ 	return syscall(SYS_close_range, first, last, flags);
+ }
++
++/**
++ * Close all file descriptors from first on.
++ */
++void closefrom(int first)
++{
++	DIR *dir;
++	struct dirent *entry;
++
++	if (first < 0) {
++		first = 0;
++	}
++	if (close_range(first, ~0U, 0) == 0) {
++		return;
++	}
++	/* Linux before 5.9 */
++	dir = opendir("/proc/self/fd");
++	if (dir == NULL) {
++		for (int fd = sysconf(_SC_OPEN_MAX) - 1; fd >= first; --fd) {
++			close(fd);
++		}
++		return;
++	}
++	while ((entry = readdir(dir)) != NULL) {
++		int fd = atoi(entry->d_name);
++
++		if (entry->d_name[0] != '.' && fd >= first && fd != dirfd(dir)) {
++			close(fd);
++		}
++	}
++	closedir(dir);
++}
++
++/**
++ * Read the value of a symbolic link, with buffer overflow checking.
++ */
++ssize_t __readlinkat_chk(int fd, const char *path, char *buf, size_t len,
++                         size_t buflen)
++{
++	assert(buflen >= len);
++
++	return readlinkat(fd, path, buf, len);
++}
++
++/**
++ * Test the type of a file descriptor.
++ */
++int isfdtype(int fd, int type)
++{
++	struct stat st;
++
++	if (fstat(fd, &st) != 0) {
++		return -1;
++	}
++
++	return (st.st_mode & S_IFMT) == (mode_t) type;
++}
+diff --git a/libgcompat/utmp.c b/libgcompat/utmp.c
+index d044fd2..fa1f702 100644
+--- a/libgcompat/utmp.c
++++ b/libgcompat/utmp.c
+@@ -1,5 +1,5 @@
+ #include <stddef.h> /* NULL */
+-#include <utmpx.h>   /* struct utmp */
++#include <utmp.h>   /* struct utmp */
+ 
+ /**
+  * Get user accounting database entries.
+@@ -12,3 +12,19 @@ int getutent_r(struct utmp *buffer, struct utmp **result)
+ 	*result = NULL;
+ 	return -1;
+ }
++
++/*
++ * musl keeps no records of logins, so there is nothing to write.
++ */
++void login(const struct utmp *entry)
++{
++}
++
++int logout(const char *line)
++{
++	return 0;
++}
++
++void logwtmp(const char *line, const char *name, const char *host)
++{
++}
+diff --git a/libgcompat/wchar.c b/libgcompat/wchar.c
+index 01958dc..a3165c3 100644
+--- a/libgcompat/wchar.c
++++ b/libgcompat/wchar.c
+@@ -222,3 +222,11 @@ size_t __mbsnrtowcs_chk(wchar_t *restrict dest, const char **restrict src,
+ 
+ 	return mbsnrtowcs(dest, src, nmc, len, ps);
+ }
++
++/**
++ * Copy wide characters, returning a pointer to the end.
++ */
++wchar_t *wmempcpy(wchar_t *dest, const wchar_t *src, size_t n)
++{
++	return wmemcpy(dest, src, n) + n;
++}
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,294 @@
+--- a/source3/modules/vfs_streams_depot.c
++++ b/source3/modules/vfs_streams_depot.c
+@@ -105,19 +105,142 @@
+ 					  "streams_depot",
+ 					  "directory",
+ 					  tmp);
++}
++
++/* Every user has to be able to add the streams of his files. */
++#define STREAMS_DEPOT_DIR_MODE 0777
++
++/*
++ * "veto files" is there to hide the depot from the clients, but the opens
++ * of this module go through the same check. Look at the depot without it,
++ * like close_directory() does it for the directory it removes.
++ */
++static NTSTATUS streams_depot_openat_pathref(
++	const struct files_struct *dirfsp,
++	struct smb_filename *smb_fname)
++{
++	struct connection_struct *conn = dirfsp->conn;
++	struct name_compare_entry *saved_veto_list = conn->veto_list;
++	NTSTATUS status;
++
++	conn->veto_list = NULL;
++	status = openat_pathref_fsp(dirfsp, smb_fname);
++	conn->veto_list = saved_veto_list;
++
++	return status;
++}
++
++/*
++ * A depot all users share belongs to root. Anything else, like a depot one
++ * user has made, is for the user to write to, not for root on his behalf.
++ *
++ * Who may write to the share or to the depot can also have put a symlink
++ * there that leads to a directory of root, and with "wide links" the open
++ * has followed it. So the name itself has to be the directory that was
++ * opened.
++ */
++static bool streams_depot_is_shared(vfs_handle_struct *handle,
++				    const struct files_struct *dirfsp,
++				    const char *name,
++				    const struct files_struct *fsp)
++{
++	const struct smb_filename *fsp_name = fsp->fsp_name;
++	struct smb_filename lname = {
++		.base_name = discard_const_p(char, name),
++		.twrp = fsp_name->twrp,
++		.flags = fsp_name->flags,
++	};
++	SMB_STRUCT_STAT st = {};
++	int ret;
++
++	if (!fsp->fsp_flags.is_directory || (fsp_name->st.st_ex_uid != 0)) {
++		return false;
++	}
++
++	ret = SMB_VFS_NEXT_FSTATAT(
++		handle, dirfsp, &lname, &st, AT_SYMLINK_NOFOLLOW);
++	if (ret != 0) {
++		return false;
++	}
++
++	return S_ISDIR(st.st_ex_mode) &&
++	       check_same_dev_ino(&st, &fsp_name->st);
++}
++
++/* Call this as root. */
++static bool streams_depot_dir_is_empty(struct files_struct *fsp)
++{
++	struct smb_Dir *dir_hnd = NULL;
++	const char *dname = NULL;
++	char *talloced = NULL;
++	bool empty = true;
++	NTSTATUS status;
++
++	status = OpenDir_from_pathref(talloc_tos(), fsp, NULL, 0, &dir_hnd);
++	if (!NT_STATUS_IS_OK(status)) {
++		return false;
++	}
++
++	while (empty && ((dname = ReadDirName(dir_hnd, &talloced)) != NULL)) {
++		empty = ISDOT(dname) || ISDOTDOT(dname);
++		TALLOC_FREE(talloced);
++	}
++
++	TALLOC_FREE(dir_hnd);
++	return empty;
++}
++
++/*
++ * Give a new directory of the depot the mode it was made with, a default ACL
++ * in the share has taken bits off.
++ *
++ * It was opened by name after the mkdir, and somebody who may write to its
++ * parent can have moved another directory of root there in between. Take only
++ * an empty one: opening that up gives nothing away. One that another smbd has
++ * just made and not come to yet is empty, too.
++ */
++static int streams_depot_fix_mode(vfs_handle_struct *handle,
++				  struct files_struct *fsp,
++				  mode_t mode)
++{
++	int ret = 0;
++	int saved_errno = 0;
++
++	if ((fsp->fsp_name->st.st_ex_mode & 07777) == mode) {
++		return 0;
++	}
++
++	become_root();
++	if (streams_depot_dir_is_empty(fsp)) {
++		ret = SMB_VFS_NEXT_FCHMOD(handle, fsp, mode);
++		saved_errno = errno;
++	}
++	unbecome_root();
++
++	return (ret != 0) ? saved_errno : 0;
+ }
+ 
++/*
++ * as_root: make it as root and for all users. Otherwise it is made with the
++ * rights of the user and belongs to him. On return: whether the same can be
++ * done in the directory that is there now.
++ */
+ static int streams_depot_mkdir_pathref(TALLOC_CTX *mem_ctx,
+ 				       vfs_handle_struct *handle,
+ 				       struct files_struct *dirfsp,
+ 				       const char *relname,
+-				       mode_t mode,
++				       bool *as_root,
+ 				       struct smb_filename **_result)
+ {
+ 	struct smb_filename *dirname = dirfsp->fsp_name;
+ 	struct smb_filename *result = NULL;
++	struct connection_struct *conn = handle->conn;
++	struct name_compare_entry *saved_veto_list = conn->veto_list;
+ 	NTSTATUS status;
+ 	int ret;
++	int saved_errno;
++	mode_t mode = *as_root ? STREAMS_DEPOT_DIR_MODE : 0755;
++	bool shared;
+ 
+ 	result = synthetic_smb_fname(
+ 		mem_ctx, relname, NULL, NULL, dirname->twrp, dirname->flags);
+@@ -125,14 +248,28 @@
+ 		return ENOMEM;
+ 	}
+ 
++	/*
++	 * All users share these directories, and who may write to a file is
++	 * not always allowed to create something in the root of the share.
++	 */
++	if (*as_root) {
++		become_root();
++	}
+ 	ret = SMB_VFS_NEXT_MKDIRAT(handle, dirfsp, result, mode);
++	saved_errno = errno;
++	if (*as_root) {
++		unbecome_root();
++	}
++	errno = saved_errno;
+ 	if ((ret != 0) && (errno != EEXIST)) {
+ 		ret = errno;
+ 		TALLOC_FREE(result);
+ 		return ret;
+ 	}
+ 
++	conn->veto_list = NULL;
+ 	status = openat_pathref_fsp_lcomp(dirfsp, result, UCF_POSIX_PATHNAMES);
++	conn->veto_list = saved_veto_list;
+ 	if (!NT_STATUS_IS_OK(status)) {
+ 		ret = map_errno_from_nt_status(status);
+ 		TALLOC_FREE(result);
+@@ -144,6 +281,17 @@
+ 		return EINVAL;
+ 	}
+ 
++	shared = *as_root &&
++		 streams_depot_is_shared(handle, dirfsp, relname, result->fsp);
++	if (shared) {
++		ret = streams_depot_fix_mode(handle, result->fsp, mode);
++		if (ret != 0) {
++			TALLOC_FREE(result);
++			return ret;
++		}
++	}
++	*as_root = shared;
++
+ 	*_result = result;
+ 	return 0;
+ }
+@@ -161,6 +309,7 @@
+ 	struct smb_filename *parent = NULL;
+ 	struct smb_filename *rel = NULL;
+ 	NTSTATUS status;
++	bool as_root = true;
+ 	int ret = EINVAL;
+ 
+ 	SMB_VFS_HANDLE_GET_DATA(handle,
+@@ -174,7 +323,7 @@
+ 		return ENOMEM;
+ 	}
+ 
+-	status = openat_pathref_fsp(conn->cwd_fsp, result);
++	status = streams_depot_openat_pathref(conn->cwd_fsp, result);
+ 	if (NT_STATUS_IS_OK(status)) {
+ 		*_result = result;
+ 		return 0;
+@@ -193,13 +342,17 @@
+ 		goto fail_ntstatus;
+ 	}
+ 
+-	status = openat_pathref_fsp(conn->cwd_fsp, parent);
++	status = streams_depot_openat_pathref(conn->cwd_fsp, parent);
+ 	if (!NT_STATUS_IS_OK(status)) {
+ 		goto fail_ntstatus;
+ 	}
+ 
+-	ret = streams_depot_mkdir_pathref(
+-		mem_ctx, handle, parent->fsp, rel->base_name, 0755, &result);
++	ret = streams_depot_mkdir_pathref(mem_ctx,
++					  handle,
++					  parent->fsp,
++					  rel->base_name,
++					  &as_root,
++					  &result);
+ 	if (ret != 0) {
+ 		goto fail;
+ 	}
+@@ -300,7 +453,7 @@
+ 		return ENOMEM;
+ 	}
+ 
+-	status = openat_pathref_fsp(rootdir_fsp, result);
++	status = streams_depot_openat_pathref(rootdir_fsp, result);
+ 	if (!NT_STATUS_IS_OK(status)) {
+ 		TALLOC_FREE(result);
+ 		return map_errno_from_nt_status(status);
+@@ -414,6 +567,7 @@
+ 	struct smb_filename *result = NULL;
+ 	struct streams_depot_dirnames dirnames;
+ 	NTSTATUS status;
++	bool as_root;
+ 	int ret = EINVAL;
+ 
+ 	SMB_VFS_HANDLE_GET_DATA(handle,
+@@ -444,7 +598,8 @@
+ 		goto fail;
+ 	}
+ 
+-	status = openat_pathref_fsp(rootdir_pathref->fsp, result);
++	status = streams_depot_openat_pathref(rootdir_pathref->fsp,
++					      result);
+ 	if (NT_STATUS_IS_OK(status)) {
+ 		if (config->check_valid && !stream_dir_valid(conn, base->fsp))
+ 		{
+@@ -476,11 +631,16 @@
+ 		goto fail;
+ 	}
+ 
++	as_root = streams_depot_is_shared(handle,
++					  conn->cwd_fsp,
++					  config->directory,
++					  rootdir_pathref->fsp);
++
+ 	ret = streams_depot_mkdir_pathref(talloc_tos(),
+ 					  handle,
+ 					  rootdir_pathref->fsp,
+ 					  dirnames.first,
+-					  0755,
++					  &as_root,
+ 					  &tmp_first);
+ 	TALLOC_FREE(rootdir_pathref);
+ 	if (ret != 0) {
+@@ -491,7 +651,7 @@
+ 					  handle,
+ 					  tmp_first->fsp,
+ 					  dirnames.second,
+-					  0755,
++					  &as_root,
+ 					  &tmp_second);
+ 	TALLOC_FREE(tmp_first);
+ 	if (ret != 0) {
+@@ -502,7 +662,7 @@
+ 					  handle,
+ 					  tmp_second->fsp,
+ 					  dirnames.id_hex,
+-					  0755,
++					  &as_root,
+ 					  &result);
+ 	TALLOC_FREE(tmp_second);
+ 	if (ret != 0) {

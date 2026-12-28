@@ -1,0 +1,39 @@
+From 0c13229e98b4391069c3e9cae80e664de2248860 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 10/22] grp: return the copied member list
+
+getgrent_r() and fgetgrent_r() copied the names of the members into the
+buffer, but left gr_mem on the list of getgrent().  The next lookup frees
+or overwrites that, and the group then has the members of another one.
+---
+ libgcompat/grp.c | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/libgcompat/grp.c b/libgcompat/grp.c
+index 5674fda..c3742ad 100644
+--- a/libgcompat/grp.c
++++ b/libgcompat/grp.c
+@@ -56,15 +56,14 @@ static int __fgetgrent_r(FILE *stream, struct group *grp, char *buf, size_t len,
+ 		if (nameslen > end - ((char *) members)) {
+ 			goto err_unlock;
+ 		}
+-		/* Copy the pointers, including the NULL sentinel. */
+-		for (size_t i = 0; i < nmem; ++i) {
+-			members[i] = grtmp->gr_mem[i];
+-		}
+ 		/* Copy the strings (the NULL sentinel doesn't point to one). */
+ 		cursor = (char *) &members[nmem];
+ 		for (size_t i = 0; i < nmem - 1; ++i) {
+-			cursor = stpcpy(cursor, members[i]) + 1;
++			members[i] = cursor;
++			cursor = stpcpy(cursor, grtmp->gr_mem[i]) + 1;
+ 		}
++		members[nmem - 1] = NULL;
++		grp->gr_mem = members;
+ 	}
+ 	pthread_mutex_unlock(&grent_mutex);
+ 	*result = grp;
+-- 
+2.54.0 (Apple Git-157)
+

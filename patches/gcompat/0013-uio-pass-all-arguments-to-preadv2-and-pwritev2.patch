@@ -1,0 +1,37 @@
+From 599bf4c2f575c4d6003956edcf200f1ea1fc9287 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:08:03 +0900
+Subject: [PATCH 13/22] uio: pass all arguments to preadv2 and pwritev2
+
+The system calls take the upper half of the offset and the flags as well.
+Without them the kernel got whatever was in the registers, and could for
+example have appended the data instead of writing it at the offset.
+---
+ libgcompat/uio.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/libgcompat/uio.c b/libgcompat/uio.c
+index 797cb3a..d664a79 100644
+--- a/libgcompat/uio.c
++++ b/libgcompat/uio.c
+@@ -14,7 +14,8 @@ ssize_t pwritev64v2(int fd, const struct iovec *iov, int count, off_t ofs, int f
+ 		return writev(fd, iov, count);
+ 	}
+ 
+-	return syscall(__NR_pwritev2, fd, iov, count, ofs);
++	return syscall(__NR_pwritev2, fd, iov, count, (long) ofs,
++	               (long) (ofs >> 32), 0);
+ }
+ 
+ ssize_t preadv64v2(int fd, const struct iovec *iov, int count, off_t ofs, int flags)
+@@ -28,5 +29,6 @@ ssize_t preadv64v2(int fd, const struct iovec *iov, int count, off_t ofs, int fl
+ 		return readv(fd, iov, count);
+ 	}
+ 
+-	return syscall(__NR_preadv2, fd, iov, count, ofs);
++	return syscall(__NR_preadv2, fd, iov, count, (long) ofs,
++	               (long) (ofs >> 32), 0);
+ }
+-- 
+2.54.0 (Apple Git-157)
+

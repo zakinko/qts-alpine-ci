@@ -1,0 +1,49 @@
+From 2db061a8c3ade095301172e319477b1ee82c1816 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 07/22] stdio: check the size in __vsprintf_chk
+
+It only made sure that the size was not zero, and then wrote as much as
+the format asked for.  __sprintf_chk() uses it too, so a too long string
+went over the end of the buffer where glibc ends the program.
+---
+ libgcompat/stdio.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index ef2e5f0..a02f67a 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -2,7 +2,7 @@
+ #include <assert.h> /* assert */
+ #include <dlfcn.h>  /* dlsym, RTLD_NEXT */
+ #include <errno.h>  /* errno, ENOSYS */
+-#include <limits.h> /* PATH_MAX */
++#include <limits.h> /* INT_MAX, PATH_MAX */
+ #include <stdarg.h> /* va_list, va_start, va_end */
+ #include <stddef.h> /* NULL, size_t */
+ #include <stdio.h>  /* feof, fgets, fopen, fread, puts, v*printf */
+@@ -247,11 +247,19 @@ int __vsnprintf_chk(char *s, size_t n, int flag, size_t slen,
+ int __vsprintf_chk(char *s, int flag, size_t slen, const char *format,
+                    va_list ap)
+ {
++	int ret;
++
+ 	assert(s != NULL);
+ 	assert(slen > 0);
+ 	assert(format != NULL);
++	/* the size is not known, or more than vsnprintf() takes */
++	if (slen > INT_MAX) {
++		return vsprintf(s, format, ap);
++	}
++	ret = vsnprintf(s, slen, format, ap);
++	assert(ret < 0 || (size_t) ret < slen);
+ 
+-	return vsprintf(s, format, ap);
++	return ret;
+ }
+ 
+ /**
+-- 
+2.54.0 (Apple Git-157)
+

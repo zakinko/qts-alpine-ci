@@ -1,0 +1,62 @@
+name: test
+# The firmware of QNAP, what is in it and the image made from it stay on the
+# runner: nothing of it goes into an artifact, a cache or the log.  The cache
+# has only what programs.sh builds from source.
+run-name: test ${{ inputs.model }}
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        type: choice
+        options: [x53b, ts459, ts439]
+        default: x53b
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.model }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MODEL: ${{ inputs.model }}
+      W: /home/runner/w
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: key of the programs
+        id: key
+        run: |
+          mkdir -p "$W"
+          [ ! -f "ci/$MODEL/programs.sh" ] || echo "key=$(sh ci/key.sh "$MODEL")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: cache
+        if: steps.key.outputs.key
+        with:
+          path: /home/runner/w/programs
+          key: ${{ inputs.model }}-${{ steps.key.outputs.key }}
+      - name: programs
+        if: steps.key.outputs.key && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sh ci/alpine.sh "$W" sh "ci/$MODEL/programs.sh"
+          sudo chown -R "$(id -u):$(id -g)" "$W/programs"
+      - uses: actions/cache/save@v4
+        if: steps.key.outputs.key && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: /home/runner/w/programs
+          key: ${{ inputs.model }}-${{ steps.key.outputs.key }}
+      - name: firmware
+        run: sh ci/fetch.sh "$MODEL" "$W/fw"
+      - name: build
+        run: sh ci/alpine.sh "$W" sh "ci/$MODEL/build.sh"
+      - name: test
+        run: |
+          [ -f "ci/$MODEL/test.sh" ] || { echo "no test yet"; exit 0; }
+          if [ "$MODEL" = x53b ]; then
+            sudo apt-get update -q > /dev/null
+            sudo apt-get install -qy --no-install-recommends ovmf qemu-system-x86 smbclient > /dev/null
+            sudo chmod 666 /dev/kvm
+          fi
+          sh "ci/$MODEL/test.sh" "$W"

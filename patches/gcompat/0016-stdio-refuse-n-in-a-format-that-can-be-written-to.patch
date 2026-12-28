@@ -1,0 +1,233 @@
+From 2de36ba768ca43a763924bee7c02406ce591ec66 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:07:42 +0900
+Subject: [PATCH 16/22] stdio: refuse %n in a format that can be written to
+
+glibc ends a program built with _FORTIFY_SOURCE that uses such a format,
+since it may come from outside.  The functions for that took any format, so
+a program with this kind of bug let its memory be written to here only.
+---
+ libgcompat/internal.c | 85 +++++++++++++++++++++++++++++++++++++++++--
+ libgcompat/internal.h |  3 ++
+ libgcompat/stdio.c    |  7 ++++
+ libgcompat/syslog.c   |  3 ++
+ libgcompat/wchar.c    |  4 ++
+ 5 files changed, 99 insertions(+), 3 deletions(-)
+
+diff --git a/libgcompat/internal.c b/libgcompat/internal.c
+index 53ac429..ca7e6a7 100644
+--- a/libgcompat/internal.c
++++ b/libgcompat/internal.c
+@@ -1,6 +1,12 @@
+-#include <stdarg.h>
+-#include <stdio.h>
+-#include <stdlib.h>
++#include <errno.h>  /* EACCES, ENOENT, errno */
++#include <stdarg.h> /* va_list, va_start, va_end */
++#include <stddef.h> /* NULL, size_t, wchar_t */
++#include <stdio.h>  /* fopen, getline, sscanf, vfprintf */
++#include <stdlib.h> /* abort, free */
++#include <string.h> /* strchr, strlen */
++#include <wchar.h>  /* wcslen */
++
++#include "internal.h"
+ 
+ #if defined(__powerpc__)
+ 
+@@ -55,3 +61,76 @@ void GCOMPAT__panic(const char *fmt, ...)
+ 
+ 	abort();
+ }
++
++/**
++ * Tell whether a format has a %n conversion.
++ */
++static int has_count(const void *format, int wide)
++{
++	const char *s = format;
++	const wchar_t *ws = format;
++	int conversion = 0;
++
++	for (size_t i = 0;; ++i) {
++		wchar_t c = wide ? ws[i] : (unsigned char) s[i];
++
++		if (c == L'\0') {
++			return 0;
++		} else if (!conversion) {
++			conversion = c == L'%';
++		} else if (c == L'n') {
++			return 1;
++		} else if (c > 127 || !strchr("0123456789$*.+-# 'Ihljztq", c)) {
++			/* anything but flags, width, precision and length */
++			conversion = 0;
++		}
++	}
++}
++
++/**
++ * Tell whether any part of some memory can be written to.
++ */
++static int is_writable(const void *memory, size_t size)
++{
++	unsigned long from = (unsigned long) memory, to = from + size;
++	unsigned long start, end;
++	char *line = NULL;
++	char mode;
++	size_t linesize = 0;
++	int found = 0;
++	FILE *maps = fopen("/proc/self/maps", "re");
++
++	if (maps == NULL) {
++		/* as in glibc, do without the check if there is no /proc */
++		return errno != ENOENT && errno != EACCES;
++	}
++	while (!found && getline(&line, &linesize, maps) > 0) {
++		if (sscanf(line, "%lx-%lx %*c%c", &start, &end, &mode) == 3) {
++			found = start < to && end > from && mode == 'w';
++		}
++	}
++	free(line);
++	fclose(maps);
++
++	return found;
++}
++
++/**
++ * End the program if a format that can be written to has a %n conversion.
++ *
++ * Such a format may come from an attacker, who can write to memory with it.
++ */
++void GCOMPAT__check_format(int flag, const void *format, int wide)
++{
++	int saved = errno;
++	size_t size;
++
++	if (flag > 0 && has_count(format, wide)) {
++		size = wide ? (wcslen(format) + 1) * sizeof(wchar_t)
++		            : strlen(format) + 1;
++		if (is_writable(format, size)) {
++			GCOMPAT__panic("%%n in a format that can be written to\n");
++		}
++	}
++	errno = saved;
++}
+diff --git a/libgcompat/internal.h b/libgcompat/internal.h
+index a246547..b222dc0 100644
+--- a/libgcompat/internal.h
++++ b/libgcompat/internal.h
+@@ -3,6 +3,9 @@
+ 
+ void GCOMPAT__panic(const char *fmt, ...) __attribute__((noreturn));
+ 
++/* for the *printf_chk functions; the format is wchar_t if wide is not zero */
++void GCOMPAT__check_format(int flag, const void *format, int wide);
++
+ #define GCOMPAT__assert_with_reason(chk, ...)                                  \
+ 	do {                                                                   \
+ 		if (!(chk)) {                                                  \
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index a02f67a..f120849 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -8,6 +8,8 @@
+ #include <stdio.h>  /* feof, fgets, fopen, fread, puts, v*printf */
+ #include <string.h> /* strcmp */
+ 
++#include "internal.h" /* GCOMPAT__check_format */
++
+ int __vasprintf_chk(char **strp, int flag, const char *format, va_list ap);
+ int __vfprintf_chk(FILE *stream, int flag, const char *format, va_list ap);
+ int __vsnprintf_chk(char *s, size_t n, int flag, size_t slen,
+@@ -197,6 +199,7 @@ int __vasprintf_chk(char **strp, int flag, const char *format, va_list ap)
+ {
+ 	assert(strp != NULL);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 0);
+ 
+ 	return vasprintf(strp, format, ap);
+ }
+@@ -210,6 +213,7 @@ int __vfprintf_chk(FILE *stream, int flag, const char *format, va_list ap)
+ {
+ 	assert(stream != NULL);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 0);
+ 
+ 	return vfprintf(stream, format, ap);
+ }
+@@ -235,6 +239,7 @@ int __vsnprintf_chk(char *s, size_t n, int flag, size_t slen,
+ 	assert(s != NULL || n == 0);
+ 	assert(slen >= n);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 0);
+ 
+ 	return vsnprintf(s, n, format, ap);
+ }
+@@ -252,6 +257,7 @@ int __vsprintf_chk(char *s, int flag, size_t slen, const char *format,
+ 	assert(s != NULL);
+ 	assert(slen > 0);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 0);
+ 	/* the size is not known, or more than vsnprintf() takes */
+ 	if (slen > INT_MAX) {
+ 		return vsprintf(s, format, ap);
+@@ -277,6 +283,7 @@ char *tmpnam_r(char *s)
+ int __vdprintf_chk (int d, int flags, const char *format, va_list ap)
+ {
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flags, format, 0);
+ 
+ 	return vdprintf(d, format, ap);
+ }
+diff --git a/libgcompat/syslog.c b/libgcompat/syslog.c
+index 5409eba..b4b6234 100644
+--- a/libgcompat/syslog.c
++++ b/libgcompat/syslog.c
+@@ -3,6 +3,8 @@
+ #include <stddef.h> /* NULL */
+ #include <syslog.h> /* vsyslog */
+ 
++#include "internal.h" /* GCOMPAT__check_format */
++
+ void __vsyslog_chk(int priority, int flag, const char *format, va_list ap);
+ 
+ /**
+@@ -27,6 +29,7 @@ void __syslog_chk(int priority, int flag, const char *format, ...)
+ void __vsyslog_chk(int priority, int flag, const char *format, va_list ap)
+ {
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 0);
+ 
+ 	vsyslog(priority, format, ap);
+ }
+diff --git a/libgcompat/wchar.c b/libgcompat/wchar.c
+index fc328d7..01958dc 100644
+--- a/libgcompat/wchar.c
++++ b/libgcompat/wchar.c
+@@ -3,6 +3,8 @@
+ #include <stddef.h> /* size_t */
+ #include <wchar.h>  /* wchar_t, *wprintf, mbstate_t */
+ 
++#include "internal.h" /* GCOMPAT__check_format */
++
+ int __vswprintf_chk(wchar_t *s, size_t n, int flag, size_t slen,
+                     const wchar_t *format, va_list ap);
+ int __vfwprintf_chk(FILE *fp, int flag, const wchar_t *format, va_list ap);
+@@ -33,6 +35,7 @@ int __vfwprintf_chk(FILE *fp, int flag, const wchar_t *format, va_list ap)
+ {
+ 	assert(fp != NULL);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 1);
+ 
+ 	return vfwprintf(fp, format, ap);
+ }
+@@ -66,6 +69,7 @@ int __vswprintf_chk(wchar_t *s, size_t n, int flag, size_t slen,
+ 	assert(s != NULL || n == 0);
+ 	assert(slen >= n);
+ 	assert(format != NULL);
++	GCOMPAT__check_format(flag, format, 1);
+ 
+ 	return vswprintf(s, n, format, ap);
+ }
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,88 @@
+From 479c739d1a332e10a5562174aa3d561c39d2d782 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 04:03:41 +0900
+Subject: [PATCH 29/30] regex: follow glibc for newlines, escapes and long
+ strings
+
+An offset that does not fit in the int of glibc is an error now.  With
+re_compile_pattern(), a dot matched a newline, and \t, \n and \d had the
+meaning of musl.  A table to translate characters was ignored, and so were
+\` and \'; refuse them, because the match would be another one.
+---
+ libgcompat/regex.c | 27 ++++++++++++++++++++++-----
+ 1 file changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/libgcompat/regex.c b/libgcompat/regex.c
+index fb649de..4ce2fb8 100644
+--- a/libgcompat/regex.c
++++ b/libgcompat/regex.c
+@@ -1,4 +1,5 @@
+ #include <dlfcn.h>  /* dlsym, RTLD_NEXT */
++#include <limits.h> /* INT_MAX */
+ #include <regex.h>  /* regcomp, regexec */
+ #include <stdbool.h> /* bool */
+ #include <stdlib.h> /* calloc, free, malloc */
+@@ -90,6 +91,10 @@ int regexec(const regex_t *restrict compiled, const char *restrict string,
+ 		if (match[i].rm_so == -2) {
+ 			break;
+ 		}
++		if (match[i].rm_eo > INT_MAX - start) {
++			ret = REG_ESPACE;
++			break;
++		}
+ 		out[i].rm_so = match[i].rm_so < 0 ? -1 : match[i].rm_so + start;
+ 		out[i].rm_eo = match[i].rm_so < 0 ? -1 : match[i].rm_eo + start;
+ 	}
+@@ -146,7 +151,9 @@ const char *re_compile_pattern(const char *pattern, size_t length,
+ 	bool first = true; /* nothing yet that an operator can apply to */
+ 	int result;
+ 
+-	if (re_syntax_options != 0 || memchr(pattern, '\0', length) != NULL) {
++	/* the table to translate characters is not supported */
++	if (re_syntax_options != 0 || compiled->__padding[3] != NULL ||
++	    memchr(pattern, '\0', length) != NULL) {
+ 		return "Invalid regular expression";
+ 	}
+ 	if (length >= (size_t) -1 / 2 ||
+@@ -158,8 +165,13 @@ const char *re_compile_pattern(const char *pattern, size_t length,
+ 
+ 		if (c == '\\' && i + 1 < length) {
+ 			c = pattern[++i];
+-			/* these are not operators in this syntax */
+-			if (strchr("+?{}", c) == NULL) {
++			/* the buffer has a start and an end only in glibc */
++			if (c == '`' || c == '\'') {
++				free(basic);
++				return "Invalid regular expression";
++			}
++			/* the others are not special in this syntax */
++			if (strchr("()|<>bBwWsS123456789.*[]^$\\", c) != NULL) {
+ 				basic[n++] = '\\';
+ 			}
+ 			first = c == '(' || c == '|';
+@@ -186,7 +198,11 @@ const char *re_compile_pattern(const char *pattern, size_t length,
+ 		basic[n++] = c;
+ 	}
+ 	basic[n] = '\0';
+-	result = regcomp(compiled, basic, 0);
++	/*
++	 * A dot does not match a newline, and ^ and $ match next to one.  This
++	 * keeps a set like [^a] from matching a newline too, unlike in glibc.
++	 */
++	result = regcomp(compiled, basic, REG_NEWLINE);
+ 	free(basic);
+ 	if (result == REG_ESPACE) {
+ 		return "Memory exhausted";
+@@ -220,7 +236,8 @@ int re_match(regex_t *compiled, const char *string, int length, int start,
+ 	copy[length] = '\0';
+ 	/* the leftmost match is the one at the start, if there is one there */
+ 	result = musl_regexec(compiled, copy, 1, &match,
+-	                      start > 0 ? REG_NOTBOL : 0);
++	                      start > 0 && string[start - 1] != '\n' ?
++	                      REG_NOTBOL : 0);
+ 	free(copy);
+ 	if (result != 0) {
+ 		return result == REG_NOMATCH ? -1 : -2;
+-- 
+2.54.0 (Apple Git-157)
+

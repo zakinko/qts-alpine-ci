@@ -1,0 +1,69 @@
+#!/bin/bash
+# The smbpasswd of QTS takes the new password from "-U user%password" and from
+# "user password", and options may follow the user.  The one of Samba does
+# neither and asks for the password: hand it over on standard input.
+#
+# printf is part of the shell, so the password is not in the output of ps.
+real=/usr/local/samba/bin/real/smbpasswd
+opts=() names=() user= pass= has_user= has_pass= feed=yes
+
+# $1: letter, $2: value of an option that takes one
+option()
+{
+	case $1 in
+	U)	has_user=yes user=$2
+		case $2 in
+		*%*)	user=${2%%\%*} pass=${2#*%} has_pass=yes ;;
+		esac
+		return ;;
+	[rwW])	feed= ;;	# asks for something other than the new password
+	esac
+	opts[${#opts[@]}]=-$1
+	[ $# -eq 1 ] || opts[${#opts[@]}]=$2
+}
+
+[ "$EUID" = 0 ] || exec $real "$@"
+
+all=("$@")
+while [ $# -gt 0 ]; do
+	arg=$1; shift
+	case $arg in
+	--)	names=("${names[@]}" "$@"); break ;;
+	--*)	exec $real "$arg" ;;
+	-?*)	arg=${arg#-} ;;
+	*)	names[${#names[@]}]=$arg; continue ;;
+	esac
+	while [ -n "$arg" ]; do
+		letter=${arg:0:1} arg=${arg:1}
+		case $letter in
+		[crwRDUS])
+			if [ -z "$arg" ]; then
+				[ $# -gt 0 ] || exec $real -$letter
+				arg=$1; shift
+			fi
+			option $letter "$arg"
+			break ;;
+		[axdehminjsLW])
+			option $letter ;;
+		*)	exec $real "-$letter" ;;
+		esac
+	done
+done
+
+case ${#names[@]} in
+0)	;;
+1|2)	# a user in both places, Samba prints its usage
+	[ -z "$has_user" ] || exec $real "${all[@]}"
+	has_user=yes user=${names[0]}
+	[ ${#names[@]} -eq 1 ] || { pass=${names[1]} has_pass=yes; } ;;
+*)	exec $real "${names[@]}" ;;
+esac
+[ -z "$has_user" ] || opts=("${opts[@]}" -U "$user")
+
+[ -n "$has_pass" ] && [ -n "$feed" ] || exec $real "${opts[@]}"
+case $pass in
+*$'\n'*)
+	echo "The password must not have a newline in it." >&2
+	exit 1 ;;
+esac
+printf '%s\n%s\n' "$pass" "$pass" | $real -s "${opts[@]}"

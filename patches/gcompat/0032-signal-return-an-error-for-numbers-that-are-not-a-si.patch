@@ -1,0 +1,54 @@
+From 6940ce55ea98b2ffdf75fece8fa34b67132fd0aa Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 10:48:51 +0900
+Subject: [PATCH] signal: return an error for numbers that are not a signal
+
+POSIX lets sigismember() fail with EINVAL.  glibc does, musl returns 0, and
+mount.nfs, which counts the signals until it fails, never stops counting.
+sigaddset() and sigdelset() of musl already fail.
+---
+ libgcompat/signal.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/libgcompat/signal.c b/libgcompat/signal.c
+index c29da67..548007f 100644
+--- a/libgcompat/signal.c
++++ b/libgcompat/signal.c
+@@ -1,4 +1,5 @@
+ #define _GNU_SOURCE /* SIGSTKFLT, SIGPOLL */
++#include <errno.h>  /* EINVAL */
+ #include <signal.h> /* sig* */
+ #include <stddef.h> /* NULL, size_t */
+ 
+@@ -12,6 +13,28 @@ int __xpg_sigpause(int sig)
+ 	return sigpause(sig);
+ }
+ 
++/**
++ * Test for a signal in a signal set.
++ *
++ * musl returns 0 for a number that is not a signal.  mount.nfs of nfs-utils
++ * counts the signals until it gets -1.  Do not call the function of musl: this
++ * one is used in signal handlers, and dlsym() is not safe there.
++ *
++ * LSB 5.0: LSB-Core-generic/baselib-sigismember.html
++ */
++int sigismember(const sigset_t *set, int sig)
++{
++	const size_t bits = 8 * sizeof(*set->__bits);
++	size_t i = (size_t) sig - 1;
++
++	if (sig <= 0 || sig >= NSIG) {
++		errno = EINVAL;
++		return -1;
++	}
++
++	return (int) (set->__bits[i / bits] >> (i % bits) & 1);
++}
++
+ /**
+  * Set the signal mask, for the signals 1 to 32 only as in BSD.
+  */
+-- 
+2.54.0 (Apple Git-157)
+

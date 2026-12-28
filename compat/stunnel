@@ -1,0 +1,19 @@
+#!/bin/sh
+#
+# stunnel of Alpine with the certificates that QTS allows.
+#
+# Since 5.57 stunnel wants the security level 2 and does not start with a
+# certificate of RSA 1024, which openssl.cnf of QTS allows.  The configuration
+# is on the disk and the stunnel of QTS would not know securityLevel in it, so
+# only a copy gets the line.
+
+real=/lib/alpine/bin/stunnel
+copy=/var/run/stunnel.qts.conf
+
+[ $# -eq 1 ] && [ -f "$1" ] && ! grep -qi '^ *securityLevel' "$1" ||
+    exec "$real" "$@"
+
+umask 077
+rm -f "$copy"
+{ echo "securityLevel = 1"; cat "$1"; } > "$copy" || exec "$real" "$@"
+exec "$real" "$copy"

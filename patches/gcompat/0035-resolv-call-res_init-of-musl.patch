@@ -1,0 +1,19 @@
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 20:05:00 +0900
+Subject: [PATCH] resolv: call res_init of musl
+
+musl has a res_init of its own.  With the alias here, __res_init found
+itself instead and never returned: nslookup, ssh, sshd, mount.cifs and
+whatever else calls it or res_ninit.
+---
+diff --git a/libgcompat/resolv.c b/libgcompat/resolv.c
+--- a/libgcompat/resolv.c
++++ b/libgcompat/resolv.c
+@@ -44,7 +44,6 @@
+ {
+ 	return res_init();
+ }
+-weak_alias(__res_init, res_init);
+ 
+ int __res_search(const char *dname, int class, int type, unsigned char *answer,
+                  int anslen)

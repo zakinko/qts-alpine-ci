@@ -1,0 +1,35 @@
+From bba585112e272cfa6e1d2dcd8f9c1f914a238f92 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 08/22] error: exit if status is not zero
+
+error() returned, so a program that refuses something with it went on as
+if it had not.  The compiler may also take the call as one that does not
+return, and what comes after it is then not even the program's own code.
+---
+ libgcompat/error.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/libgcompat/error.c b/libgcompat/error.c
+index 92ce224..7a76c10 100644
+--- a/libgcompat/error.c
++++ b/libgcompat/error.c
+@@ -2,6 +2,7 @@
+ #include <errno.h>  /* program_invocation_name */
+ #include <stdarg.h> /* va_list, va_start, va_end */
+ #include <stdio.h>  /* fflush, fputc, fputs, stderr, stdout, vfprintf */
++#include <stdlib.h> /* exit */
+ #include <string.h> /* strerror */
+ 
+ /**
+@@ -24,4 +25,7 @@ void error(int status, int errnum, const char *format, ...)
+ 		fputs(strerror(errnum), stderr);
+ 	}
+ 	fputc('\n', stderr);
++	if (status != 0) {
++		exit(status);
++	}
+ }
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,107 @@
+From f243c2ced1977143287f0f59e6c307544d58aa5e Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:35:32 +0900
+Subject: [PATCH] malloc: add an sbrk that works
+
+musl's sbrk() always fails unless it is asked for the current break.  A
+program with a malloc() of its own that is built on sbrk(), such as bash
+3.2, cannot allocate anything and stops at once.
+
+The real break is used by malloc() in musl, so give the program another
+area.  It is reserved without access, and only the part in use is opened.
+---
+ libgcompat/malloc.c | 67 ++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 66 insertions(+), 1 deletion(-)
+
+diff --git a/libgcompat/malloc.c b/libgcompat/malloc.c
+index a2168b7..07fcc76 100644
+--- a/libgcompat/malloc.c
++++ b/libgcompat/malloc.c
+@@ -24,11 +24,14 @@
+  * the source, must acknowledge the copyright and authors of this work.
+  */
+ 
++#include <errno.h>  /* ENOMEM */
+ #include <malloc.h> /* memalign */
++#include <stdint.h> /* UINTPTR_MAX, intptr_t */
+ #include <stdio.h>  /* FILE */
+ #include <stdlib.h> /* {m,c,re}alloc, free */
+ #include <string.h> /* memset */
+-#include <unistd.h> /* sbrk */
++#include <sys/mman.h> /* mmap, mprotect */
++#include <unistd.h> /* getpagesize, sbrk */
+ 
+ #include "alias.h" /* alias */
+ 
+@@ -78,6 +81,68 @@ void *__libc_realloc(void *ptr, size_t size)
+ }
+ alias(__libc_realloc, __realloc);
+ 
++/* as much address space as a program can get from sbrk() */
++#if UINTPTR_MAX > 0xffffffff
++#define HEAP_SIZE ((size_t) 16 << 30)
++#else
++#define HEAP_SIZE ((size_t) 256 << 20)
++#endif
++
++/**
++ * Move the end of the heap.
++ *
++ * musl refuses this, but some programs, such as bash, have a malloc() of their
++ * own that depends on it.  The real break belongs to malloc() in musl, which
++ * would cut off what somebody else added to it.  So this is another area, of
++ * which only the part in use can be accessed.
++ */
++void *sbrk(intptr_t increment)
++{
++	static char *heap;
++	static size_t used, usable;
++	size_t page = getpagesize(), new, size;
++	char *old;
++
++	if (heap == NULL) {
++		void *area = mmap(NULL, HEAP_SIZE, PROT_NONE,
++		                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
++		                  -1, 0);
++
++		if (area == MAP_FAILED) {
++			errno = ENOMEM;
++			return (void *) -1;
++		}
++		heap = area;
++	}
++	old = heap + used;
++	if (increment < 0 ? -(size_t) increment > used
++	                  : (size_t) increment > HEAP_SIZE - used) {
++		errno = ENOMEM;
++		return (void *) -1;
++	}
++	new = used + increment;
++	size = (new + page - 1) & -page;
++	if (size > usable) {
++		if (mprotect(heap + usable, size - usable,
++		             PROT_READ | PROT_WRITE) != 0) {
++			errno = ENOMEM;
++			return (void *) -1;
++		}
++		usable = size;
++	} else if (size < usable) {
++		/* a new mapping, so that it is zero if it is used again */
++		if (mmap(heap + size, usable - size, PROT_NONE,
++		         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
++		         -1, 0) == MAP_FAILED) {
++			return (void *) -1;
++		}
++		usable = size;
++	}
++	used = new;
++
++	return old;
++}
++
+ void *__sbrk(intptr_t increment)
+ {
+ 	return sbrk(increment);
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,103 @@
+From 42a8f0a29321e93a7eb91d84efbb5080e8ffb4af Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:17:15 +0900
+Subject: [PATCH 21/22] dlfcn: add _dl_find_object
+
+Programs with the unwinder of gcc 12 or later in them call it.
+---
+ libgcompat/dlfcn.c | 74 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 74 insertions(+)
+
+diff --git a/libgcompat/dlfcn.c b/libgcompat/dlfcn.c
+index 603336c..a6a3039 100644
+--- a/libgcompat/dlfcn.c
++++ b/libgcompat/dlfcn.c
+@@ -1,7 +1,11 @@
++#define _GNU_SOURCE /* dl_iterate_phdr */
+ #include <dlfcn.h>  /* dlopen, dlsym */
++#include <link.h>   /* dl_iterate_phdr */
+ #include <stddef.h> /* NULL */
++#include <stdint.h> /* uintptr_t */
+ #include <stdio.h>  /* fprintf */
+ #include <stdlib.h> /* getenv */
++#include <string.h> /* memset */
+ 
+ void *dlmopen(long lmid, const char *pathname, int mode)
+ {
+@@ -39,3 +43,73 @@ int dladdr1(const void *addr, Dl_info *info, void **extra_info, int flags)
+ 		return dladdr(addr, info);
+ 	}
+ }
++
++/* what the unwinder of gcc wants to know about the object with an address */
++struct dl_find_object {
++	unsigned long long flags;
++	void *map_start;
++	void *map_end;
++	struct link_map *link_map;
++	void *eh_frame;
++#ifdef __i386__
++	void *eh_dbase;
++	void *reserved[7 + 1];
++#else
++	void *reserved[7];
++#endif
++};
++
++struct find_object {
++	uintptr_t pc;
++	struct dl_find_object *result;
++};
++
++static int find_object(struct dl_phdr_info *info, size_t size, void *data)
++{
++	struct find_object *find = data;
++	uintptr_t start = UINTPTR_MAX, end = 0;
++	const ElfW(Phdr) *eh_frame = NULL;
++	int found = 0;
++
++	for (size_t i = 0; i < info->dlpi_phnum; ++i) {
++		const ElfW(Phdr) *phdr = &info->dlpi_phdr[i];
++		uintptr_t from = info->dlpi_addr + phdr->p_vaddr;
++
++		if (phdr->p_type == PT_GNU_EH_FRAME) {
++			eh_frame = phdr;
++		} else if (phdr->p_type == PT_LOAD) {
++			start = from < start ? from : start;
++			end = from + phdr->p_memsz > end ? from + phdr->p_memsz
++			                                 : end;
++			found |= find->pc - from < phdr->p_memsz;
++		}
++	}
++	if (!found || eh_frame == NULL) {
++		return found ? -1 : 0;
++	}
++	memset(find->result, 0, sizeof(*find->result));
++	find->result->map_start = (void *) start;
++	find->result->map_end = (void *) end;
++	find->result->eh_frame = (void *) (info->dlpi_addr + eh_frame->p_vaddr);
++
++	return 1;
++}
++
++/**
++ * Find the object with an address and its unwind information.
++ */
++int _dl_find_object(void *pc, struct dl_find_object *result)
++{
++	struct find_object find = { (uintptr_t) pc, result };
++	Dl_info info;
++
++	if (dl_iterate_phdr(find_object, &find) != 1) {
++		return -1;
++	}
++	if (dladdr1(pc, &info, (void **) &result->link_map,
++	            2 /* RTLD_DL_LINKMAP */) == 0) {
++		result->link_map = NULL;
++	}
++
++	return 0;
++}
+-- 
+2.54.0 (Apple Git-157)
+

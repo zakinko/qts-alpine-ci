@@ -1,0 +1,143 @@
+#!/bin/sh
+#
+# wget of Alpine with the two things QNAP has added to its own.
+#
+# The wget of QTS is changed to read the proxy from uLinux.conf.  The user and
+# the password go in the environment, not in the arguments, which ps shows.
+#
+# With --gen-temp-file it tells how far it is in /tmp/qget/PID.  App Center and
+# the firmware update read that, and take a download that does not end with
+# percent_done for a canceled one.
+
+CONF=/etc/config/uLinux.conf
+WGET=/lib/alpine/bin/wget
+STATUS_DIR=/tmp/qget
+
+get()
+{
+	/sbin/getcfg System "$1" -d "" -f "$CONF" 2>/dev/null
+}
+
+# Encode what ends the user or the password in a URL.
+encode()
+{
+	printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/@/%40/g' \
+	    -e 's,/,%2F,g' -e 's/?/%3F/g' -e 's/#/%23/g' -e 's/;/%3B/g'
+}
+
+# The name after -O, empty without one.
+output_document()
+{
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		-O|--output-document)
+			printf '%s\n' "$2"
+			return
+			;;
+		--output-document=*)
+			printf '%s\n' "${1#*=}"
+			return
+			;;
+		-O*)
+			printf '%s\n' "${1#-O}"
+			return
+			;;
+		esac
+		shift
+	done
+}
+
+# Pass the messages of wget on, and pick the size and the name from them.
+read_messages()
+{
+	while IFS= read -r line; do
+		printf '%s\n' "$line" >&2
+		case "$line" in
+		"Length: "[0-9]*)
+			size=${line#Length: }
+			size=${size%%[!0-9]*}
+			echo "start_time:$(date +%s)"
+			echo "$size" |
+			    awk '{ printf "saving:%.1f\n", $1 / 1048576 }'
+			echo "last_size:0.0"
+			;;
+		"Saving to: "*)
+			name=${line#Saving to: ?}
+			[ -n "$output" ] ||
+			    printf 'download_to:%s\n' "${name%?}"
+			;;
+		"Connecting to "*" failed: "*)
+			printf 'ERROR:failed. %s\n' "${line##* failed: }"
+			;;
+		esac
+	done >> "$status"
+}
+
+# The caller cancels with SIGTERM.
+cancel()
+{
+	trap - "$1"
+	[ -z "$child" ] || kill -TERM $child 2>/dev/null
+	rm -f "$messages"
+	kill -"$1" $$
+}
+
+proxy=$(get "proxy server")
+if [ -n "$proxy" ]; then
+	user=$(get "proxy username")
+	if [ -n "$user" ]; then
+		auth=$(encode "$user"):$(encode "$(get "proxy password")")@
+	else
+		auth=
+	fi
+	http_proxy=http://$auth${proxy#http://}
+	https_proxy=$http_proxy
+	ftp_proxy=$http_proxy
+	export http_proxy https_proxy ftp_proxy
+fi
+
+gen_temp_file=
+for arg; do
+	shift
+	if [ "$arg" = --gen-temp-file ]; then
+		gen_temp_file=1
+	else
+		set -- "$@" "$arg"
+	fi
+done
+[ -n "$gen_temp_file" ] || exec $WGET "$@"
+
+status=$STATUS_DIR/$$
+messages=$STATUS_DIR/.$$
+child=
+output=$(output_document "$@")
+
+mkdir -p $STATUS_DIR
+rm -f "$status" "$messages"
+(umask 077; mknod "$messages" p) || exec $WGET "$@"
+{
+	printf '%s\n' "time_left:<unknown>" "upload_rate:0.0" "uptotal:0.0" \
+	    "downtotal:0.0" "seed:0" "down_peer:0"
+	[ -z "$output" ] || printf 'download_to:%s\n' "$output"
+} > "$status"
+
+trap 'cancel TERM' TERM
+trap 'cancel INT' INT
+trap 'cancel HUP' HUP
+read_messages < "$messages" &
+reader=$!
+$WGET "$@" <&0 2> "$messages" &
+child=$!
+wait $child
+ret=$?
+wait $reader
+rm -f "$messages"
+
+if [ $ret -eq 0 ]; then
+	[ -n "$output" ] ||
+	    output=$(sed -n 's/^download_to://p' "$status" | tail -n 1)
+	[ ! -f "$output" ] ||
+	    echo "saved:$(($(wc -c < "$output")))" >> "$status"
+	echo "percent_done:100" >> "$status"
+fi
+exit $ret

@@ -1,0 +1,104 @@
+From 738b89b8edae584e531f488f224eea466746ce42 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 28 Dec 2026 23:45:00 +0900
+Subject: [PATCH] pthread: run the cleanup handlers of programs written in C
+
+pthread_cleanup_push() of glibc calls __pthread_register_cancel(), which did
+nothing, so a thread that was cancelled or called pthread_exit() left its
+handlers out.  Put them on the list of musl, and add __pthread_unwind_next(),
+which goes on to the next one.
+---
+ libgcompat/pthread.c | 58 +++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 55 insertions(+), 3 deletions(-)
+
+diff --git a/libgcompat/pthread.c b/libgcompat/pthread.c
+index f251e51..b207f59 100644
+--- a/libgcompat/pthread.c
++++ b/libgcompat/pthread.c
+@@ -1,8 +1,12 @@
+ #define _GNU_SOURCE
++#include <dlfcn.h>   /* dlsym, RTLD_NEXT */
+ #include <errno.h>   /* errno */
+ #include <fcntl.h>   /* O_CLOEXEC, O_RDONLY */
+ #include <pthread.h> /* pthread_atfork */
+ #include <sched.h>   /* sched_yield, CPU_ALLOC, CPU_FREE */
++#include <setjmp.h>  /* longjmp */
++#include <stddef.h>  /* offsetof */
++#include <stdlib.h>  /* abort */
+ #include <semaphore.h> /* sem_t, sem_timedwait */
+ #include <sys/resource.h> /* getrlimit */
+ #include <time.h>    /* clock_gettime */
+@@ -10,19 +14,67 @@
+ 
+ #include "alias.h" /* weak_alias */
+ 
++#ifdef __x86_64__
++/*
++ * What pthread_cleanup_push() of glibc keeps on the stack in C: the place that
++ * the thread goes on from when it is cancelled, and room for the library.
++ */
++struct unwind_buf {
++	long registers[8];
++	int mask_was_saved;
++	struct __ptcb handler;
++};
++
++_Static_assert(offsetof(struct unwind_buf, handler) == 72
++                   && sizeof(struct unwind_buf) <= 104,
++               "struct unwind_buf does not fit in the one of glibc");
++
++static __thread void *exit_value;
++static __thread int has_exit_value;
++
+ /**
+- * Underlying function for pthread_cleanup_push.
++ * End a thread, and remember its value for __pthread_unwind_next().
+  */
+-void __pthread_register_cancel(void *buf)
++_Noreturn void pthread_exit(void *value)
+ {
++	void (*real)(void *) =
++	    (void (*)(void *)) dlsym(RTLD_NEXT, "pthread_exit");
++
++	exit_value = value;
++	has_exit_value = 1;
++	real(value);
++	abort();
++}
++
++static void run_handler(void *buf)
++{
++	longjmp(buf, 1);
+ }
+ 
+ /**
+  * Underlying function for pthread_cleanup_push.
+  */
+-void __pthread_unregister_cancel(void *buf)
++void __pthread_register_cancel(struct unwind_buf *buf)
++{
++	_pthread_cleanup_push(&buf->handler, run_handler, buf);
++}
++
++/**
++ * Underlying function for pthread_cleanup_pop.
++ */
++void __pthread_unregister_cancel(struct unwind_buf *buf)
++{
++	_pthread_cleanup_pop(&buf->handler, 0);
++}
++
++/**
++ * Run the next handler, after the one that run_handler() went to.
++ */
++_Noreturn void __pthread_unwind_next(struct unwind_buf *buf)
+ {
++	pthread_exit(has_exit_value ? exit_value : PTHREAD_CANCELED);
+ }
++#endif
+ 
+ /**
+  * Register fork handlers.
+-- 
+2.56.1
+

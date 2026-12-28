@@ -1,0 +1,42 @@
+#!/bin/bash
+# rsync of Alpine, with the three options that only the rsync of QTS has:
+#   --qnap-mode=N       the caller; 5 and 6 leave the last step to the caller
+#   --nochecksum        nothing to do, the data is the same without it
+#   --progresslog=FILE  write the percentage done to FILE, without a newline
+real=/lib/alpine/bin/rsync
+args=() log= max=100 rest=
+
+for a; do
+	case $rest$a in
+	--)			rest=x; args+=("$a");;
+	--qnap-mode=[56])	max=99;;
+	--qnap-mode=*)		;;
+	--nochecksum)		;;
+	--progresslog=*)	log=${a#*=};;
+	*)			args+=("$a");;
+	esac
+done
+
+[ -n "$log" ] || exec "$real" "${args[@]}"
+
+progress()
+{
+	local line n old= re=$'(^|\n) *[0-9.,]+[A-Z]? +([0-9]+)% '
+
+	# the last line ends with a newline, not with \r
+	while IFS= read -r -d $'\r' line || [ -n "$line" ]; do
+		[[ $line =~ $re ]] || continue
+		n=${BASH_REMATCH[2]}
+		[ "$n" -gt $max ] && n=$max
+		[ "$n" = "$old" ] || printf %s "$n" > "$log"
+		old=$n
+	done
+}
+
+# exec, so that the caller sees the process and the status of rsync itself.
+# --progress would turn the total of progress2 into one count for each file.
+new=()
+for a in "${args[@]}"; do
+	[ "$a" = --progress ] || new+=("$a")
+done
+exec "$real" --info=progress2 --no-inc-recursive "${new[@]}" > >(progress)

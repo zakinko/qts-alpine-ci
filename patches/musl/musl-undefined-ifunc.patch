@@ -1,0 +1,179 @@
+--- a/arch/x86_64/reloc.h
++++ b/arch/x86_64/reloc.h
+@@ -5,6 +5,7 @@
+ #define REL_GOT         R_X86_64_GLOB_DAT
+ #define REL_PLT         R_X86_64_JUMP_SLOT
+ #define REL_RELATIVE    R_X86_64_RELATIVE
++#define REL_IRELATIVE   R_X86_64_IRELATIVE
+ #define REL_COPY        R_X86_64_COPY
+ #define REL_DTPMOD      R_X86_64_DTPMOD64
+ #define REL_DTPOFF      R_X86_64_DTPOFF64
+--- a/ldso/dynlink.c
++++ b/ldso/dynlink.c
+@@ -90,6 +90,7 @@
+ 	char mark;
+ 	char bfs_built;
+ 	char runtime_loaded;
++	char has_ifuncs;
+ 	struct dso **deps, *needed_by;
+ 	size_t ndeps_direct;
+ 	size_t next_dep;
+@@ -376,6 +377,19 @@
+ 	return (struct symdef){ 0 };
+ }
+ 
++static int is_glibc_ldso(const char *);
++static int binds_now(struct dso *);
++
++/* What a call in a program built for glibc gets if no library has the
++ * function.  The dynamic linker of glibc only looks for it at the call, and
++ * ends the program with this status. */
++static void undefined_function(void)
++{
++	static const char msg[] = "symbol lookup error: undefined function\n";
++	__syscall(SYS_write, 2, msg, sizeof msg-1);
++	_exit(127);
++}
++
+ static void do_relocs(struct dso *dso, size_t *rel, size_t rel_size, size_t stride)
+ {
+ 	unsigned char *base = dso->base;
+@@ -432,6 +446,13 @@
+ 			if (!def.sym) def = get_lfs64(name);
+ 			if (!def.sym && (sym->st_shndx != SHN_UNDEF
+ 			    || sym->st_info>>4 != STB_WEAK)) {
++				if (type==REL_PLT && !DL_FDPIC && !ldd_mode
++				    && (dso->lazy || !runtime)
++				    && is_glibc_ldso(ldso.name)
++				    && !binds_now(dso)) {
++					*reloc_addr = (size_t)undefined_function;
++					if (!dso->lazy) continue;
++				}
+ 				if (dso->lazy && (type==REL_PLT || type==REL_GOT)) {
+ 					dso->lazy[3*dso->lazy_cnt+0] = rel[0];
+ 					dso->lazy[3*dso->lazy_cnt+1] = rel[1];
+@@ -475,6 +496,13 @@
+ 		case REL_RELATIVE:
+ 			*reloc_addr = (size_t)base + addend;
+ 			break;
++#ifdef REL_IRELATIVE
++		case REL_IRELATIVE:
++			/* The address of the resolver, until resolve_ifuncs(). */
++			*reloc_addr = (size_t)base + addend;
++			dso->has_ifuncs = 1;
++			break;
++#endif
+ 		case REL_SYM_OR_REL:
+ 			if (sym) *reloc_addr = sym_val + addend;
+ 			else *reloc_addr = (size_t)base + addend;
+@@ -1419,6 +1447,16 @@
+ 	}
+ }
+ 
++static int protect_relro(struct dso *p)
++{
++	if (head == &ldso || p->relro_start == p->relro_end) return 0;
++	long ret = __syscall(SYS_mprotect, laddr(p, p->relro_start),
++		p->relro_end-p->relro_start, PROT_READ);
++	if (ret == 0 || ret == -ENOSYS) return 0;
++	error("Error relocating %s: RELRO protection failed: %m", p->name);
++	return -1;
++}
++
+ static void reloc_all(struct dso *p)
+ {
+ 	size_t dyn[DYN_CNT];
+@@ -1434,20 +1472,44 @@
+ 		if (!DL_FDPIC)
+ 			do_relr_relocs(p, laddr(p, dyn[DT_RELR]), dyn[DT_RELRSZ]);
+ 
+-		if (head != &ldso && p->relro_start != p->relro_end) {
+-			long ret = __syscall(SYS_mprotect, laddr(p, p->relro_start),
+-				p->relro_end-p->relro_start, PROT_READ);
+-			if (ret != 0 && ret != -ENOSYS) {
+-				error("Error relocating %s: RELRO protection failed: %m",
+-					p->name);
+-				if (runtime) longjmp(*rtld_fail, 1);
+-			}
+-		}
++		if (!p->has_ifuncs && protect_relro(p) && runtime)
++			longjmp(*rtld_fail, 1);
+ 
+ 		p->relocated = 1;
+ 	}
+ }
+ 
++#ifdef REL_IRELATIVE
++static void call_resolvers(struct dso *p, size_t *rel, size_t rel_size, size_t stride)
++{
++	for (; rel_size; rel+=stride, rel_size-=stride*sizeof(size_t)) {
++		if (R_TYPE(rel[1]) != REL_IRELATIVE) continue;
++		size_t *reloc_addr = laddr(p, rel[0]);
++		*reloc_addr = ((size_t (*)(void))*reloc_addr)();
++	}
++}
++#endif
++
++/* gcc and binutils for glibc choose between versions of a function with a
++ * resolver.  It is code of the program, so call it only when all libraries
++ * are relocated and the thread pointer is final. */
++static void resolve_ifuncs(void)
++{
++#ifdef REL_IRELATIVE
++	size_t dyn[DYN_CNT];
++	for (struct dso *p=head; p; p=p->next) {
++		if (!p->has_ifuncs) continue;
++		decode_vec(p->dynv, dyn, DYN_CNT);
++		call_resolvers(p, laddr(p, dyn[DT_JMPREL]), dyn[DT_PLTRELSZ],
++			2+(dyn[DT_PLTREL]==DT_RELA));
++		call_resolvers(p, laddr(p, dyn[DT_REL]), dyn[DT_RELSZ], 2);
++		call_resolvers(p, laddr(p, dyn[DT_RELA]), dyn[DT_RELASZ], 3);
++		p->has_ifuncs = 0;
++		protect_relro(p);
++	}
++#endif
++}
++
+ static void kernel_mapped_dso(struct dso *p)
+ {
+ 	size_t min_addr = -1, max_addr = 0, cnt;
+@@ -2069,6 +2131,7 @@
+ 
+ 	if (ldso_fail) _exit(127);
+ 	if (ldd_mode) _exit(0);
++	resolve_ifuncs();
+ 
+ 	/* Determine if malloc was interposed by a replacement implementation
+ 	 * so that calloc and the memalign family can harden against the
+@@ -2098,13 +2161,20 @@
+ 	for(;;);
+ }
+ 
+-static void prepare_lazy(struct dso *p)
++static int binds_now(struct dso *p)
+ {
+-	size_t dyn[DYN_CNT], n, flags1=0;
++	size_t dyn[DYN_CNT], flags1=0;
+ 	decode_vec(p->dynv, dyn, DYN_CNT);
+ 	search_vec(p->dynv, &flags1, DT_FLAGS_1);
+-	if (dyn[DT_BIND_NOW] || (dyn[DT_FLAGS] & DF_BIND_NOW) || (flags1 & DF_1_NOW))
++	return dyn[DT_BIND_NOW] || (dyn[DT_FLAGS] & DF_BIND_NOW) || (flags1 & DF_1_NOW);
++}
++
++static void prepare_lazy(struct dso *p)
++{
++	size_t dyn[DYN_CNT], n;
++	if (binds_now(p))
+ 		return;
++	decode_vec(p->dynv, dyn, DYN_CNT);
+ 	n = dyn[DT_RELSZ]/2 + dyn[DT_RELASZ]/3 + dyn[DT_PLTRELSZ]/2 + 1;
+ 	if (NEED_MIPS_GOT_RELOCS) {
+ 		size_t j=0; search_vec(p->dynv, &j, DT_MIPS_GOTSYM);
+@@ -2232,6 +2302,7 @@
+ 	update_tls_size();
+ 	if (tls_cnt != orig_tls_cnt)
+ 		install_new_tls();
++	resolve_ifuncs();
+ 	orig_tail = tail;
+ end:
+ 	debug.state = RT_CONSISTENT;

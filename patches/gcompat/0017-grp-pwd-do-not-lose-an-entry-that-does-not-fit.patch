@@ -1,0 +1,375 @@
+From 5189027d95e9fe2854251bb4d2429656af05e266 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:08:28 +0900
+Subject: [PATCH 17/22] grp, pwd: do not lose an entry that does not fit
+
+The caller is to try again with a larger buffer after ERANGE, but the entry
+had been read by then and the next call returned the one after it.  A
+program that looks for a user or a group in the list could miss it.  Go
+back in the file, or keep the entry where there is no file to go back in.
+---
+ libgcompat/grp.c | 118 +++++++++++++++++++++++++++++++++++++--------
+ libgcompat/pwd.c | 122 +++++++++++++++++++++++++++++++++++++++--------
+ 2 files changed, 200 insertions(+), 40 deletions(-)
+
+diff --git a/libgcompat/grp.c b/libgcompat/grp.c
+index c3742ad..75959c1 100644
+--- a/libgcompat/grp.c
++++ b/libgcompat/grp.c
+@@ -1,12 +1,14 @@
+ /* some musl versions incorrectly mark fgetgrent() as a GNU extension */
+ #define _GNU_SOURCE
+ #include <assert.h>  /* assert */
+-#include <errno.h>   /* ENOENT, ERANGE */
++#include <dlfcn.h>   /* dlsym, RTLD_NEXT */
++#include <errno.h>   /* ENOENT, ENOMEM, ERANGE */
+ #include <grp.h>     /* fgetgrent, getgrent, struct group */
+ #include <pthread.h> /* pthread_mutex_* */
+ #include <stddef.h>  /* NULL, size_t */
+ #include <stdint.h>  /* ptrdiff_t, uintptr_t */
+-#include <stdio.h>   /* FILE */
++#include <stdio.h>   /* FILE, fseeko, ftello */
++#include <stdlib.h>  /* free, malloc */
+ #include <string.h>  /* memcpy, stpcpy, strlcpy, strlen */
+ 
+ #define ALIGN_PTR_TO_SIZE_OF(ptr, type)                                        \
+@@ -15,32 +17,29 @@
+ 
+ static pthread_mutex_t grent_mutex = PTHREAD_MUTEX_INITIALIZER;
+ 
+-static int __fgetgrent_r(FILE *stream, struct group *grp, char *buf, size_t len,
+-                         struct group **result)
++static struct group *kept;
++
++/**
++ * Copy an entry, with its strings in a buffer.
++ */
++static int copy_grent(const struct group *grtmp, struct group *grp, char *buf,
++                      size_t len)
+ {
+-	struct group *grtmp;
+ 	char *cursor = buf, *end = buf + len;
+ 
+-	*result = NULL;
+-	pthread_mutex_lock(&grent_mutex);
+-	grtmp = stream != NULL ? fgetgrent(stream) : getgrent();
+-	if (grtmp == NULL) {
+-		pthread_mutex_unlock(&grent_mutex);
+-		return ENOENT;
+-	}
+ 	memcpy(grp, grtmp, sizeof(*grp));
+ 	if (grtmp->gr_name != NULL) {
+ 		grp->gr_name = cursor;
+ 		cursor += strlcpy(cursor, grtmp->gr_name, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (grtmp->gr_passwd != NULL) {
+ 		grp->gr_passwd = cursor;
+ 		cursor += strlcpy(cursor, grtmp->gr_passwd, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (grtmp->gr_mem != NULL) {
+@@ -54,7 +53,7 @@ static int __fgetgrent_r(FILE *stream, struct group *grp, char *buf, size_t len,
+ 		}
+ 		nameslen += nmem * sizeof(*members);
+ 		if (nameslen > end - ((char *) members)) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 		/* Copy the strings (the NULL sentinel doesn't point to one). */
+ 		cursor = (char *) &members[nmem];
+@@ -65,14 +64,69 @@ static int __fgetgrent_r(FILE *stream, struct group *grp, char *buf, size_t len,
+ 		members[nmem - 1] = NULL;
+ 		grp->gr_mem = members;
+ 	}
+-	pthread_mutex_unlock(&grent_mutex);
+-	*result = grp;
+ 
+ 	return 0;
++}
++
++/**
++ * Keep an entry that did not fit for the next call.
++ */
++static void keep_grent(const struct group *grtmp)
++{
++	size_t len = 1024;
++	int ret;
++
++	do {
++		len *= 2;
++		free(kept);
++		kept = malloc(sizeof(*kept) + len);
++		if (kept == NULL) {
++			return;
++		}
++		ret = copy_grent(grtmp, kept, (char *) (kept + 1), len);
++	} while (ret != 0);
++}
++
++static int __fgetgrent_r(FILE *stream, struct group *grp, char *buf, size_t len,
++                         struct group **result)
++{
++	struct group *grtmp;
++	off_t pos = -1;
++	int ret = ENOENT;
+ 
+-err_unlock:
++	*result = NULL;
++	pthread_mutex_lock(&grent_mutex);
++	if (stream != NULL) {
++		pos = ftello(stream);
++		grtmp = fgetgrent(stream);
++	} else {
++		grtmp = kept != NULL ? kept : getgrent();
++	}
++	if (grtmp != NULL) {
++		ret = copy_grent(grtmp, grp, buf, len);
++		if (ret == 0) {
++			*result = grp;
++		}
++		/* the caller tries again with a larger buffer */
++		if (stream != NULL) {
++			if (ret != 0 && pos != -1) {
++				fseeko(stream, pos, SEEK_SET);
++			}
++		} else if (ret != 0) {
++			if (kept == NULL) {
++				keep_grent(grtmp);
++				if (kept == NULL) {
++					ret = ENOMEM;
++				}
++			}
++		} else {
++			free(kept);
++			kept = NULL;
++		}
++	}
+ 	pthread_mutex_unlock(&grent_mutex);
+-	return ERANGE;
++
++	return ret;
+ }
+ 
+ /**
+@@ -95,3 +149,29 @@ int getgrent_r(struct group *grp, char *buf, size_t len, struct group **result)
+ {
+ 	return __fgetgrent_r(NULL, grp, buf, len, result);
+ }
++
++/**
++ * Start again, or stop.  An entry that was kept is not the next one then.
++ */
++static void rewind_grent(const char *name)
++{
++	void (*real)(void) = (void (*)(void)) dlsym(RTLD_NEXT, name);
++
++	pthread_mutex_lock(&grent_mutex);
++	free(kept);
++	kept = NULL;
++	if (real != NULL) {
++		real();
++	}
++	pthread_mutex_unlock(&grent_mutex);
++}
++
++void setgrent(void)
++{
++	rewind_grent("setgrent");
++}
++
++void endgrent(void)
++{
++	rewind_grent("endgrent");
++}
+diff --git a/libgcompat/pwd.c b/libgcompat/pwd.c
+index 7b925ca..caadbf2 100644
+--- a/libgcompat/pwd.c
++++ b/libgcompat/pwd.c
+@@ -1,72 +1,126 @@
+ /* some musl versions incorrectly mark fgetpwent() as a GNU extension */
+ #define _GNU_SOURCE
+ #include <assert.h>  /* assert */
+-#include <errno.h>   /* ENOENT, ERANGE */
++#include <dlfcn.h>   /* dlsym, RTLD_NEXT */
++#include <errno.h>   /* ENOENT, ENOMEM, ERANGE */
+ #include <pthread.h> /* pthread_mutex_* */
+ #include <pwd.h>     /* fgetpwent, getpwent, struct passwd */
+ #include <stddef.h>  /* NULL, size_t */
+-#include <stdio.h>   /* FILE */
++#include <stdio.h>   /* FILE, fseeko, ftello */
++#include <stdlib.h>  /* free, malloc */
+ #include <string.h>  /* memcpy, stpcpy, strlcpy, strlen */
+ 
+ static pthread_mutex_t pwent_mutex = PTHREAD_MUTEX_INITIALIZER;
+ 
+-static int __fgetpwent_r(FILE *stream, struct passwd *pwd, char *buf,
+-                         size_t len, struct passwd **result)
++static struct passwd *kept;
++
++/**
++ * Copy an entry, with its strings in a buffer.
++ */
++static int copy_pwent(const struct passwd *pwtmp, struct passwd *pwd, char *buf,
++                      size_t len)
+ {
+-	struct passwd *pwtmp;
+ 	char *cursor = buf, *end = buf + len;
+ 
+-	*result = NULL;
+-	pthread_mutex_lock(&pwent_mutex);
+-	pwtmp = stream != NULL ? fgetpwent(stream) : getpwent();
+-	if (pwtmp == NULL) {
+-		pthread_mutex_unlock(&pwent_mutex);
+-		return ENOENT;
+-	}
+ 	memcpy(pwd, pwtmp, sizeof(*pwd));
+ 	if (pwtmp->pw_name != NULL) {
+ 		pwd->pw_name = cursor;
+ 		cursor += strlcpy(cursor, pwtmp->pw_name, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (pwtmp->pw_passwd != NULL) {
+ 		pwd->pw_passwd = cursor;
+ 		cursor += strlcpy(cursor, pwtmp->pw_passwd, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (pwtmp->pw_gecos != NULL) {
+ 		pwd->pw_gecos = cursor;
+ 		cursor += strlcpy(cursor, pwtmp->pw_gecos, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (pwtmp->pw_dir != NULL) {
+ 		pwd->pw_dir = cursor;
+ 		cursor += strlcpy(cursor, pwtmp->pw_dir, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+ 	if (pwtmp->pw_shell != NULL) {
+ 		pwd->pw_shell = cursor;
+ 		cursor += strlcpy(cursor, pwtmp->pw_shell, end - cursor) + 1;
+ 		if (cursor > end) {
+-			goto err_unlock;
++			return ERANGE;
+ 		}
+ 	}
+-	pthread_mutex_unlock(&pwent_mutex);
+-	*result = pwd;
+ 
+ 	return 0;
++}
+ 
+-err_unlock:
++/**
++ * Keep an entry that did not fit for the next call.
++ */
++static void keep_pwent(const struct passwd *pwtmp)
++{
++	size_t len = 1024;
++	int ret;
++
++	do {
++		len *= 2;
++		free(kept);
++		kept = malloc(sizeof(*kept) + len);
++		if (kept == NULL) {
++			return;
++		}
++		ret = copy_pwent(pwtmp, kept, (char *) (kept + 1), len);
++	} while (ret != 0);
++}
++
++static int __fgetpwent_r(FILE *stream, struct passwd *pwd, char *buf, size_t len,
++                         struct passwd **result)
++{
++	struct passwd *pwtmp;
++	off_t pos = -1;
++	int ret = ENOENT;
++
++	*result = NULL;
++	pthread_mutex_lock(&pwent_mutex);
++	if (stream != NULL) {
++		pos = ftello(stream);
++		pwtmp = fgetpwent(stream);
++	} else {
++		pwtmp = kept != NULL ? kept : getpwent();
++	}
++	if (pwtmp != NULL) {
++		ret = copy_pwent(pwtmp, pwd, buf, len);
++		if (ret == 0) {
++			*result = pwd;
++		}
++		/* the caller tries again with a larger buffer */
++		if (stream != NULL) {
++			if (ret != 0 && pos != -1) {
++				fseeko(stream, pos, SEEK_SET);
++			}
++		} else if (ret != 0) {
++			if (kept == NULL) {
++				keep_pwent(pwtmp);
++				if (kept == NULL) {
++					ret = ENOMEM;
++				}
++			}
++		} else {
++			free(kept);
++			kept = NULL;
++		}
++	}
+ 	pthread_mutex_unlock(&pwent_mutex);
+-	return ERANGE;
++
++	return ret;
+ }
+ 
+ /**
+@@ -90,3 +144,29 @@ int getpwent_r(struct passwd *pwd, char *buf, size_t len,
+ {
+ 	return __fgetpwent_r(NULL, pwd, buf, len, result);
+ }
++
++/**
++ * Start again, or stop.  An entry that was kept is not the next one then.
++ */
++static void rewind_pwent(const char *name)
++{
++	void (*real)(void) = (void (*)(void)) dlsym(RTLD_NEXT, name);
++
++	pthread_mutex_lock(&pwent_mutex);
++	free(kept);
++	kept = NULL;
++	if (real != NULL) {
++		real();
++	}
++	pthread_mutex_unlock(&pwent_mutex);
++}
++
++void setpwent(void)
++{
++	rewind_pwent("setpwent");
++}
++
++void endpwent(void)
++{
++	rewind_pwent("endpwent");
++}
+-- 
+2.54.0 (Apple Git-157)
+

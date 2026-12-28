@@ -1,0 +1,365 @@
+From cf19168f9a3dd6b295d938518ccc617f795613a7 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Mon, 28 Dec 2026 16:22:43 +0000
+Subject: [PATCH] fortify: do not stop calls that are right
+
+The checked functions aborted on calls that C or the kernel allows: a
+null pointer with the length 0, recv(MSG_PEEK | MSG_TRUNC) and
+getgroups() that only ask for the size, realpath(NULL), fread() of
+nothing and fgets() with a size of 0.  uwsgi copies a mount point of
+length 0 from a null pointer, so every worker of Virtualization Station
+died when it started.
+
+The overlap checks were too wide as well.  strncpy() reads a string and
+not n bytes, and __wcscpy_chk() took the size of the destination for the
+length of the source: a short string just before its destination was
+taken for an overlap.  A copy onto itself changes nothing and compilers
+make such calls.
+
+What overruns a buffer or really overlaps is still stopped.
+---
+ libgcompat/socket.c |  6 +++---
+ libgcompat/stdio.c  | 11 ++++-------
+ libgcompat/stdlib.c |  1 -
+ libgcompat/string.c | 48 ++++++++++++++++++++++++++-------------------
+ libgcompat/unistd.c | 15 +++++++-------
+ libgcompat/wchar.c  | 20 +++++++++----------
+ 6 files changed, 52 insertions(+), 49 deletions(-)
+
+diff --git a/libgcompat/socket.c b/libgcompat/socket.c
+index a66c879..aeb7eac 100644
+--- a/libgcompat/socket.c
++++ b/libgcompat/socket.c
+@@ -26,7 +26,7 @@ struct cmsghdr *__cmsg_nxthdr(struct msghdr *msg, struct cmsghdr *cmsg)
+  */
+ ssize_t __recv_chk(int fd, void *buf, size_t len, size_t buflen, int flags)
+ {
+-	assert(buf != NULL);
++	assert(buf != NULL || len == 0);
+ 	assert(buflen >= len);
+ 
+ 	return recv(fd, buf, len, flags);
+@@ -40,9 +40,9 @@ ssize_t __recv_chk(int fd, void *buf, size_t len, size_t buflen, int flags)
+ ssize_t __recvfrom_chk(int fd, void *buf, size_t len, size_t buflen, int flags,
+                        struct sockaddr *address, socklen_t *address_len)
+ {
+-	assert(buf != NULL);
++	assert(buf != NULL || len == 0);
+ 	assert(buflen >= len);
+-	assert(address != NULL ? address_len != NULL : address_len == NULL);
++	assert(address == NULL || address_len != NULL);
+ 
+ 	return recvfrom(fd, buf, len, flags, address, address_len);
+ }
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index d20adb0..5401e61 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -67,8 +67,7 @@ int __asprintf_chk(char **strp, int flag, const char *format, ...)
+ char *__fgets_chk(char *s, size_t slen, int n, FILE *stream)
+ {
+ 	assert(s != NULL);
+-	assert(slen >= (size_t) n);
+-	assert(n > 0);
++	assert(n <= 0 || slen >= (size_t) n);
+ 	assert(stream != NULL);
+ 
+ 	return fgets(s, n, stream);
+@@ -82,8 +81,7 @@ char *__fgets_chk(char *s, size_t slen, int n, FILE *stream)
+ char *__fgets_unlocked_chk(char *s, size_t slen, int n, FILE *stream)
+ {
+ 	assert(s != NULL);
+-	assert(slen >= (size_t) n);
+-	assert(n > 0);
++	assert(n <= 0 || slen >= (size_t) n);
+ 	assert(stream != NULL);
+ 
+ 	return fgets_unlocked(s, n, stream);
+@@ -139,9 +137,8 @@ int __fprintf_chk(FILE *stream, int flag, const char *format, ...)
+ size_t __fread_chk(void *buf, size_t buflen, size_t size, size_t nitems,
+                    FILE *stream)
+ {
+-	assert(buf != NULL);
+-	assert(size > 0);
+-	assert(buflen / size >= nitems);
++	assert(buf != NULL || size == 0 || nitems == 0);
++	assert(size == 0 || buflen / size >= nitems);
+ 	assert(stream != NULL);
+ 
+ 	return fread(buf, size, nitems, stream);
+diff --git a/libgcompat/stdlib.c b/libgcompat/stdlib.c
+index 426d7f0..d4c2e9d 100644
+--- a/libgcompat/stdlib.c
++++ b/libgcompat/stdlib.c
+@@ -17,7 +17,6 @@
+  */
+ char *__realpath_chk(const char *path, char *resolved_path, size_t resolved_len)
+ {
+-	assert(path != NULL);
+ 	assert(resolved_path != NULL);
+ 	assert(resolved_len >= PATH_MAX);
+ 
+diff --git a/libgcompat/string.c b/libgcompat/string.c
+index 4963fce..db5d1fe 100644
+--- a/libgcompat/string.c
++++ b/libgcompat/string.c
+@@ -19,12 +19,12 @@
+  */
+ void *__memcpy_chk(void *dest, const void *src, size_t n, size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 	assert(destlen >= n);
+ 	if (dest < src) {
+ 		assert((char *) dest + n <= (char *) src);
+-	} else {
++	} else if (dest > src) {
+ 		assert((char *) src + n <= (char *) dest);
+ 	}
+ 
+@@ -38,8 +38,8 @@ void *__memcpy_chk(void *dest, const void *src, size_t n, size_t destlen)
+  */
+ void *__memmove_chk(void *dest, const void *src, size_t n, size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 	assert(destlen >= n);
+ 
+ 	return memmove(dest, src, n);
+@@ -62,12 +62,12 @@ void *__mempcpy(void *dest, const void *src, size_t n)
+  */
+ void *__mempcpy_chk(void *dest, const void *src, size_t n, size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 	assert(destlen >= n);
+ 	if (dest < src) {
+ 		assert((char *) dest + n <= (char *) src);
+-	} else {
++	} else if (dest > src) {
+ 		assert((char *) src + n <= (char *) dest);
+ 	}
+ 
+@@ -81,7 +81,7 @@ void *__mempcpy_chk(void *dest, const void *src, size_t n, size_t destlen)
+  */
+ void *__memset_chk(void *s, int c, size_t n, size_t buflen)
+ {
+-	assert(s != NULL);
++	assert(s != NULL || n == 0);
+ 	assert(buflen >= n);
+ 
+ 	return memset(s, c, n);
+@@ -89,7 +89,7 @@ void *__memset_chk(void *s, int c, size_t n, size_t buflen)
+ 
+ void __explicit_bzero_chk(void *s, size_t n, size_t buflen)
+ {
+-	assert(s != NULL);
++	assert(s != NULL || n == 0);
+ 	assert(buflen >= n);
+ 
+ 	explicit_bzero(s, n);
+@@ -134,7 +134,7 @@ char *__stpcpy_chk(char *dest, const char *src, size_t destlen)
+ 	assert(destlen >= n);
+ 	if (dest < src) {
+ 		assert(dest + n <= src);
+-	} else {
++	} else if (dest > src) {
+ 		assert(src + n <= dest);
+ 	}
+ 
+@@ -149,13 +149,17 @@ char *__stpcpy_chk(char *dest, const char *src, size_t destlen)
+  */
+ char *__stpncpy_chk(char *dest, const char *src, size_t n, size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	size_t len;
++
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 	assert(destlen >= n);
++	len = n == 0 ? 0 : strnlen(src, n);
+ 	if (dest < src) {
+ 		assert(dest + n <= src);
+-	} else {
+-		assert(src + n <= dest);
++	} else if (dest > src) {
++		/* only the string is read, and its terminator */
++		assert(src + len + (len < n) <= dest);
+ 	}
+ 
+ 	return stpncpy(dest, src, n);
+@@ -200,7 +204,7 @@ char *__strcpy_chk(char *dest, const char *src, size_t destlen)
+ 	assert(destlen >= n);
+ 	if (dest < src) {
+ 		assert(dest + n <= src);
+-	} else {
++	} else if (dest > src) {
+ 		assert(src + n <= dest);
+ 	}
+ 
+@@ -280,13 +284,17 @@ char *__strncat_chk(char *dest, const char *src, size_t n, size_t destlen)
+  */
+ char *__strncpy_chk(char *dest, const char *src, size_t n, size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	size_t len;
++
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 	assert(destlen >= n);
++	len = n == 0 ? 0 : strnlen(src, n);
+ 	if (dest < src) {
+ 		assert(dest + n <= src);
+-	} else {
+-		assert(src + n <= dest);
++	} else if (dest > src) {
++		/* only the string is read, and its terminator */
++		assert(src + len + (len < n) <= dest);
+ 	}
+ 
+ 	return strncpy(dest, src, n);
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index 5ecaa3a..37822e8 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -40,7 +40,6 @@ size_t __confstr_chk(int name, char *buf, size_t len, size_t buflen)
+  */
+ char *__getcwd_chk(char *buf, size_t len, size_t buflen)
+ {
+-	assert(buf != NULL);
+ 	assert(buflen >= len);
+ 
+ 	return getcwd(buf, len);
+@@ -53,7 +52,7 @@ char *__getcwd_chk(char *buf, size_t len, size_t buflen)
+  */
+ int __getgroups_chk(int gidsetsize, gid_t *grouplist, size_t listlen)
+ {
+-	assert(grouplist != NULL);
++	assert(grouplist != NULL || gidsetsize == 0);
+ 	assert(listlen / sizeof(*grouplist) >= (size_t) gidsetsize);
+ 
+ 	return getgroups(gidsetsize, grouplist);
+@@ -66,7 +65,7 @@ int __getgroups_chk(int gidsetsize, gid_t *grouplist, size_t listlen)
+  */
+ int __gethostname_chk(char *name, size_t namelen, size_t buflen)
+ {
+-	assert(name != NULL);
++	assert(name != NULL || namelen == 0);
+ 	assert(buflen >= namelen);
+ 
+ 	return gethostname(name, namelen);
+@@ -79,7 +78,7 @@ int __gethostname_chk(char *name, size_t namelen, size_t buflen)
+  */
+ int __getlogin_r_chk(char *name, size_t namelen, size_t buflen)
+ {
+-	assert(name != NULL);
++	assert(name != NULL || namelen == 0);
+ 	assert(buflen >= namelen);
+ 
+ 	return getlogin_r(name, namelen);
+@@ -121,7 +120,7 @@ alias(__open_2, __open64_2);
+ ssize_t __pread_chk(int fd, void *buf, size_t nbytes, off_t offset,
+                     size_t buflen)
+ {
+-	assert(buf != NULL);
++	assert(buf != NULL || nbytes == 0);
+ 	assert(buflen >= nbytes);
+ 
+ 	return pread(fd, buf, nbytes, offset);
+@@ -135,7 +134,7 @@ alias(__pread_chk, __pread64_chk);
+  */
+ ssize_t __read_chk(int fd, void *buf, size_t nbytes, size_t buflen)
+ {
+-	assert(buf != NULL);
++	assert(buf != NULL || nbytes == 0);
+ 	assert(buflen >= nbytes);
+ 
+ 	return read(fd, buf, nbytes);
+@@ -148,7 +147,7 @@ ssize_t __read_chk(int fd, void *buf, size_t nbytes, size_t buflen)
+  */
+ ssize_t __readlink_chk(const char *path, char *buf, size_t len, size_t buflen)
+ {
+-	assert(buf != NULL);
++	assert(buf != NULL || len == 0);
+ 	assert(buflen >= len);
+ 
+ 	return readlink(path, buf, len);
+@@ -205,7 +204,7 @@ long __sysconf(int name)
+  */
+ int __ttyname_r_chk(int fd, char *name, size_t namelen, size_t buflen)
+ {
+-	assert(name != NULL);
++	assert(name != NULL || namelen == 0);
+ 	assert(buflen >= namelen);
+ 
+ 	return ttyname_r(fd, name, namelen);
+diff --git a/libgcompat/wchar.c b/libgcompat/wchar.c
+index a3165c3..09ad19e 100644
+--- a/libgcompat/wchar.c
++++ b/libgcompat/wchar.c
+@@ -88,9 +88,9 @@ wchar_t *__wcscpy_chk(wchar_t *dest, const wchar_t *src, size_t n)
+ 	srclen = wcslen(src) + 1;
+ 	assert(n >= srclen);
+ 	if (dest < src) {
+-		assert(dest + n <= src);
+-	} else {
+-		assert(src + n <= dest);
++		assert(dest + srclen <= src);
++	} else if (dest > src) {
++		assert(src + srclen <= dest);
+ 	}
+ 
+ 	return wcscpy(dest, src);
+@@ -147,8 +147,8 @@ size_t __mbrlen(const char *restrict s, size_t n, mbstate_t *restrict st)
+ wchar_t *__wcsncpy_chk(wchar_t *dest, const wchar_t *src, size_t n,
+                        size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 
+ 	assert(destlen >= n);
+ 
+@@ -173,8 +173,8 @@ wchar_t *__wcscat_chk(wchar_t *dest, const wchar_t *src, size_t n)
+ wchar_t *__wmemcpy_chk(wchar_t *dest, const wchar_t *src, size_t n,
+                        size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 
+ 	assert(destlen >= n);
+ 
+@@ -184,8 +184,8 @@ wchar_t *__wmemcpy_chk(wchar_t *dest, const wchar_t *src, size_t n,
+ wchar_t *__wmemmove_chk(wchar_t *dest, const wchar_t *src, size_t n,
+                         size_t destlen)
+ {
+-	assert(dest != NULL);
+-	assert(src != NULL);
++	assert(dest != NULL || n == 0);
++	assert(src != NULL || n == 0);
+ 
+ 	assert(destlen >= n);
+ 
+@@ -195,7 +195,7 @@ wchar_t *__wmemmove_chk(wchar_t *dest, const wchar_t *src, size_t n,
+ wchar_t *__wmemset_chk(wchar_t *dest, const wchar_t wc, size_t n,
+                        size_t destlen)
+ {
+-	assert(dest != NULL);
++	assert(dest != NULL || n == 0);
+ 
+ 	assert(destlen >= n);
+ 
+-- 
+2.56.1
+

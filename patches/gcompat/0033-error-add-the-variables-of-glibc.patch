@@ -1,0 +1,144 @@
+From 710f4b0a5f24643e5615ee9a05cd3ec8ab6124e1 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 13:25:28 +0900
+Subject: [PATCH] error: add the variables of glibc
+
+error_message_count, error_print_progname and error_one_per_line.  GNU
+programs such as msgfmt set them, and do not start without them.
+
+glibc goes on after an error with a status if error_one_per_line leaves the
+message out.  Exit there too; the manual has no such exception.
+---
+ libgcompat/error.c | 93 +++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 71 insertions(+), 22 deletions(-)
+
+diff --git a/libgcompat/error.c b/libgcompat/error.c
+index af7b1f5..9f8b4b6 100644
+--- a/libgcompat/error.c
++++ b/libgcompat/error.c
+@@ -1,9 +1,67 @@
+ #define _GNU_SOURCE /* program_invocation_name */
+ #include <errno.h>  /* program_invocation_name */
++#include <limits.h> /* PATH_MAX */
+ #include <stdarg.h> /* va_list, va_start, va_end */
+-#include <stdio.h>  /* fflush, fputc, fputs, stderr, stdout, vfprintf */
++#include <stdio.h>  /* fflush, fprintf, fputc, fputs, stderr, stdout, ... */
+ #include <stdlib.h> /* exit */
+-#include <string.h> /* strerror */
++#include <string.h> /* memcpy, strcmp, strerror, strlen */
++
++/* The number of messages so far. */
++unsigned int error_message_count;
++
++/* If set, prints the start of a message in place of the program name. */
++void (*error_print_progname)(void);
++
++/* If set, error_at_line prints one message for a line of a file. */
++int error_one_per_line;
++
++/* Start a message with the name of the program and sep. */
++static void message_start(const char *sep)
++{
++	fflush(stdout);
++	if (error_print_progname != NULL) {
++		error_print_progname();
++	} else {
++		fprintf(stderr, "%s:%s", program_invocation_name, sep);
++	}
++}
++
++static void message_end(int status, int errnum)
++{
++	++error_message_count;
++	if (errnum != 0) {
++		fprintf(stderr, ": %s", strerror(errnum));
++	}
++	fputc('\n', stderr);
++	if (status != 0) {
++		exit(status);
++	}
++}
++
++/* Is it the line of the last call?  Keep a copy, as the caller may free the
++ * name.  A name that does not fit is always a new one. */
++static int same_line(const char *filename, unsigned int linenum)
++{
++	static char last_name[PATH_MAX];
++	static unsigned int last_line;
++	size_t size;
++
++	if (filename == NULL) {
++		return 0;
++	}
++	if (linenum == last_line && filename[0] != '\0' &&
++	    strcmp(filename, last_name) == 0) {
++		return 1;
++	}
++	size = strlen(filename) + 1;
++	if (size > sizeof(last_name)) {
++		size = 1;
++		filename = "";
++	}
++	memcpy(last_name, filename, size);
++	last_line = linenum;
++	return 0;
++}
+ 
+ /**
+  * Print an error message.
+@@ -14,20 +72,11 @@ void error(int status, int errnum, const char *format, ...)
+ {
+ 	va_list ap;
+ 
+-	fflush(stdout);
+-	fputs(program_invocation_name, stderr);
+-	fputs(": ", stderr);
++	message_start(" ");
+ 	va_start(ap, format);
+ 	vfprintf(stderr, format, ap);
+ 	va_end(ap);
+-	if (errnum != 0) {
+-		fputs(": ", stderr);
+-		fputs(strerror(errnum), stderr);
+-	}
+-	fputc('\n', stderr);
+-	if (status != 0) {
+-		exit(status);
+-	}
++	message_end(status, errnum);
+ }
+ 
+ /**
+@@ -38,8 +87,14 @@ void error_at_line(int status, int errnum, const char *filename,
+ {
+ 	va_list ap;
+ 
+-	fflush(stdout);
+-	fprintf(stderr, "%s:", program_invocation_name);
++	if (error_one_per_line && same_line(filename, linenum)) {
++		/* The message is not printed, but the error is still fatal. */
++		if (status != 0) {
++			exit(status);
++		}
++		return;
++	}
++	message_start("");
+ 	if (filename != NULL) {
+ 		fprintf(stderr, "%s:%u: ", filename, linenum);
+ 	} else {
+@@ -48,11 +103,5 @@ void error_at_line(int status, int errnum, const char *filename,
+ 	va_start(ap, format);
+ 	vfprintf(stderr, format, ap);
+ 	va_end(ap);
+-	if (errnum != 0) {
+-		fprintf(stderr, ": %s", strerror(errnum));
+-	}
+-	fputc('\n', stderr);
+-	if (status != 0) {
+-		exit(status);
+-	}
++	message_end(status, errnum);
+ }
+-- 
+2.54.0 (Apple Git-157)
+

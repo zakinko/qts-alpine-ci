@@ -1,0 +1,78 @@
+From 7e9c5edd7adc2b38ea08a7233fd21dab0ab3bf96 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 02:27:52 +0900
+Subject: [PATCH] unistd: values of sysconf that programs use as a size
+
+---
+ libgcompat/unistd.c | 41 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index 0c6b631..d3ea3e9 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -8,7 +8,7 @@
+ #include <errno.h>  /* ENOSYS, ENOMEM */
+ #include <stdarg.h> /* va_list, va_start, va_end */
+ #include <stdlib.h> /* calloc, free */
+-#include <dlfcn.h>  /* dlsym */
++#include <dlfcn.h>  /* dlsym, RTLD_NEXT */
+ #include <string.h> /* strcmp */
+ #include <sys/stat.h>    /* fstat, S_IFMT */
+ #include <sys/syscall.h> /* SYS_close_range */
+@@ -16,6 +16,10 @@
+ #include "alias.h"    /* alias */
+ #include "internal.h" /* GCOMPAT__panic, NEEDS_MODE */
+ 
++/* names that musl does not have */
++#define SC_LEVEL1_ICACHE_SIZE 185
++#define SC_LEVEL4_CACHE_LINESIZE 199
++
+ /**
+  * Get configurable variables, with buffer overflow checking.
+  *
+@@ -150,6 +154,41 @@ ssize_t __readlink_chk(const char *path, char *buf, size_t len, size_t buflen)
+ 	return readlink(path, buf, len);
+ }
+ 
++/**
++ * Get configurable system variables.
++ *
++ * musl has no value for the size of the buffer of getpwnam_r and getgrnam_r,
++ * and programs give the -1 to malloc.  It is only a size to start with: the
++ * functions return ERANGE when an entry is longer.  And the kernel accepts more
++ * groups than NGROUPS_MAX of musl.
++ */
++long sysconf(int name)
++{
++	long (*real)(int) = (long (*)(int)) dlsym(RTLD_NEXT, "sysconf");
++
++	switch (name) {
++	case _SC_GETGR_R_SIZE_MAX:
++	case _SC_GETPW_R_SIZE_MAX:
++		return 1024;
++	case _SC_LINE_MAX:
++		return _POSIX2_LINE_MAX;
++	case _SC_NGROUPS_MAX:
++		return 65536;
++	default:
++		break;
++	}
++	/* the caches of the processor; 0 means not known */
++	if (name >= SC_LEVEL1_ICACHE_SIZE && name <= SC_LEVEL4_CACHE_LINESIZE) {
++		return 0;
++	}
++	if (real == NULL) {
++		errno = EINVAL;
++		return -1;
++	}
++
++	return real(name);
++}
++
+ /**
+  * Get configurable system variables.
+  *
+-- 
+2.54.0 (Apple Git-157)
+

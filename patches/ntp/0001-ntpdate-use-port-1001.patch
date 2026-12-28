@@ -1,0 +1,12 @@
+--- a/ntpdate/ntpdate.c
++++ b/ntpdate/ntpdate.c
+@@ -1776,6 +1776,9 @@
+ 			ZERO(addr);
+ 			INSIST(res->ai_addrlen <= sizeof(addr));
+ 			memcpy(&addr, res->ai_addr, res->ai_addrlen);
++			/* as in QTS: leave port 123 of IPv4 to ntpd */
++			if (IS_IPV4(&addr))
++				SET_PORT(&addr, 1001);
+ 			rc = bind(fd[nbsock], &addr.sa, SOCKLEN(&addr));
+ 			if (rc < 0) {
+ 				if (EADDRINUSE == socket_errno())

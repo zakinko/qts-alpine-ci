@@ -1,0 +1,40 @@
+From f0bb221b5ac8be226ecc51c476f41c61aa8ae611 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 06/22] loader: ignore LD_PRELOAD in set-user-ID programs
+
+The variable was passed on as --preload, which musl obeys even where it
+ignores LD_PRELOAD itself.  Any user could have a library of their own
+loaded into a set-user-ID glibc program and run with its privileges.
+---
+ loader/loader.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/loader/loader.c b/loader/loader.c
+index ba4b4b7..7d0bfe7 100644
+--- a/loader/loader.c
++++ b/loader/loader.c
+@@ -16,6 +16,7 @@
+ #include <stdio.h>  /* fputs, fwrite, stderr */
+ #include <stdlib.h> /* calloc, EXIT_FAILURE, getenv */
+ #include <string.h> /* strcpy, strlcpy */
++#include <sys/auxv.h> /* AT_SECURE, getauxval */
+ #include <unistd.h> /* execve, ssize_t */
+ 
+ #ifndef PATH_MAX
+@@ -91,7 +92,11 @@ int main(int argc, char *argv[], char *envp[])
+ 	ssize_t i, j, len;
+ 
+ 	strlcpy(preload, LIBGCOMPAT " ", sizeof(preload));
+-	if (getenv("LD_PRELOAD") != NULL) {
++	/*
++	 * musl ignores the variable in a set-user-ID program, but it cannot
++	 * tell that --preload was made from it.
++	 */
++	if (!getauxval(AT_SECURE) && getenv("LD_PRELOAD") != NULL) {
+ 		len = strlcat(preload, getenv("LD_PRELOAD"), sizeof(preload));
+ 		if ((size_t) len >= sizeof(preload)) {
+ 			fputs("too many preloaded libraries", stderr);
+-- 
+2.54.0 (Apple Git-157)
+

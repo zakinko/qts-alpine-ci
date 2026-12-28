@@ -1,0 +1,70 @@
+#!/bin/bash
+# getfacl of Alpine, with the table (-t) written like the getfacl of QNAP.
+#
+# libuLinux_nasacl.so runs "getfacl -pt" and "getfacl -npt" and cuts the lines
+# at the quotes that only QNAP's has:
+#
+#	# file: Public                      # filexxx: Public
+#	USER   admin  rwx     $              "USER"  "admin"  "rwx"  "   "$
+#	other         r-x  r--$              "other"  ""  "r-x"  "r--"$
+#
+# It reads neither the exit status nor what comes on the standard error.
+real=/lib/alpine/bin/getfacl
+
+table=
+for arg do
+	case $arg in
+	--)	break ;;
+	--t*)	table=yes ;;
+	--*)	;;
+	-*t*)	table=yes ;;
+	esac
+done
+[ -n "$table" ] || exec $real "$@"
+
+# The widths of the columns are in bytes.  The line ends with the two
+# permissions, so the name is what is left between them and the tag, whatever
+# is in it.  Alpine's doubles the backslash of DOMAIN\user, QNAP's does not.  A
+# quote in a name would start a new field in the library and give the entry to
+# somebody else; write it like getfacl writes a newline.
+$real "$@" | LC_ALL=C /bin/awk '
+	function fail() {
+		print "getfacl: can not read the table: " $0 >"/dev/stderr"
+		failed = 1
+		exit 1
+	}
+	# gsub() of busybox and of gawk differ in what a backslash is
+	function replace(s, from, to,	i, done) {
+		while ((i = index(s, from)) != 0) {
+			done = done substr(s, 1, i - 1) to
+			s = substr(s, i + length(from))
+		}
+		return done s
+	}
+	/^$/	{ entries = 0; print; next }
+	!entries && /^# file: / {
+		entries = 1
+		print "# filexxx: " replace(substr($0, 9), "\\\\", "\\")
+		next
+	}
+	!entries { print; next }
+	{
+		len = length($0)
+		tag = substr($0, 1, 5)
+		name = substr($0, 8, len - 17)
+		access = substr($0, len - 7, 3)
+		dflt = substr($0, len - 2)
+		if (len < 17 || tag !~ /^(USER |user |GROUP|group|mask |other)$/ ||
+		    access !~ /^([-rR][-wW][-xX]|   )$/ ||
+		    dflt !~ /^([-rR][-wW][-xX]|   )$/)
+			fail()
+		sub(/ $/, "", tag)
+		sub(/ +$/, "", name)
+		name = replace(replace(name, "\\\\", "\\"), "\"", "\\042")
+		printf " \"%s\"  \"%s\"  \"%s\"  \"%s\"\n", tag, name, access, dflt
+	}
+	END	{ exit failed }
+'
+status=("${PIPESTATUS[@]}")
+[ ${status[0]} -eq 0 ] || exit ${status[0]}
+exit ${status[1]}

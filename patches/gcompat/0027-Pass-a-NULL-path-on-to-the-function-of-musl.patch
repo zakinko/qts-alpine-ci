@@ -1,0 +1,79 @@
+From c92767dc23828eaee126983fbee67c277284d9ef Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 03:04:20 +0900
+Subject: [PATCH] Pass a NULL path on to the function of musl
+
+A program that gives NULL to fopen, readlink, realpath or execve gets an
+error from musl, but the comparison with /proc/self/exe came first and
+read it.
+---
+ libgcompat/readlink.c | 2 +-
+ libgcompat/realpath.c | 2 +-
+ libgcompat/stdio.c    | 2 +-
+ libgcompat/unistd.c   | 4 ++--
+ 4 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/libgcompat/readlink.c b/libgcompat/readlink.c
+index 9c87647..59ba707 100644
+--- a/libgcompat/readlink.c
++++ b/libgcompat/readlink.c
+@@ -28,7 +28,7 @@ ssize_t readlink(const char *path, char *buf, size_t len)
+ 		}
+ 	}
+ 
+-	if (!strcmp(path, "/proc/self/exe")) {
++	if (path != NULL && !strcmp(path, "/proc/self/exe")) {
+ 		int fd;
+ 
+ 		if (exe[0] == '\0') {
+diff --git a/libgcompat/realpath.c b/libgcompat/realpath.c
+index ab68cc4..2a20397 100644
+--- a/libgcompat/realpath.c
++++ b/libgcompat/realpath.c
+@@ -23,7 +23,7 @@ char *realpath(const char *restrict path, char *restrict resolved)
+ 		}
+ 	}
+ 
+-	if (!strcmp(path, "/proc/self/exe")) {
++	if (path != NULL && !strcmp(path, "/proc/self/exe")) {
+ 		char *fixed = resolved;
+ 
+ 		if (fixed == NULL) {
+diff --git a/libgcompat/stdio.c b/libgcompat/stdio.c
+index 9af76bd..3a053f8 100644
+--- a/libgcompat/stdio.c
++++ b/libgcompat/stdio.c
+@@ -106,7 +106,7 @@ FILE *fopen(const char *restrict pathname, const char *restrict mode)
+ 		}
+ 	}
+ 
+-	if (!strcmp(pathname, "/proc/self/exe")) {
++	if (pathname != NULL && !strcmp(pathname, "/proc/self/exe")) {
+ 		char real_self[PATH_MAX];
+ 		if (readlink("/proc/self/exe", real_self, PATH_MAX) == -1) {
+ 			return NULL;
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index d3ea3e9..c770669 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -251,7 +251,7 @@ int execve(const char *pathname, char *const argv[], char *const envp[]) {
+ 		}
+ 	}
+ 
+-	if(!strcmp(pathname, "/proc/self/exe")) {
++	if(pathname != NULL && !strcmp(pathname, "/proc/self/exe")) {
+ 		char **new_argv;
+ 		char target[PATH_MAX] = "";
+ 		int argc = 0, i = 0;
+@@ -286,7 +286,7 @@ int execv(const char *pathname, char *const argv[]) {
+ 
+ static int (*real_execvp)(const char *file, char *const argv[]);
+ int execvp(const char *file, char *const argv[]) {
+-	if(!strcmp(file, "/proc/self/exe")) {
++	if(file != NULL && !strcmp(file, "/proc/self/exe")) {
+ 		return execv(file, argv);
+ 	}
+ 	if(real_execvp == NULL) {
+-- 
+2.54.0 (Apple Git-157)
+

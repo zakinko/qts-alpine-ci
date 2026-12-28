@@ -1,0 +1,26 @@
+# smbd asks here because of "obey pam restrictions", after it has checked the
+# password itself and before any share, IPC$ included.
+#
+# account: smb_account_check says no by its exit status.  A module that is
+# missing or broken must refuse too, so nothing here is "optional".  The
+# client is told which of the three it was, like by the smbd of QNAP.
+account	[success=1 default=ignore]	/usr/local/samba/lib/security/pam_exec.so quiet /usr/local/samba/sbin/smb_account_check appriv
+account	requisite	/usr/local/samba/lib/security/pam_debug.so acct=perm_denied
+account	[success=1 default=ignore]	/usr/local/samba/lib/security/pam_exec.so quiet /usr/local/samba/sbin/smb_account_check account
+account	requisite	/usr/local/samba/lib/security/pam_debug.so acct=acct_expired
+account	[success=1 default=ignore]	/usr/local/samba/lib/security/pam_exec.so quiet /usr/local/samba/sbin/smb_account_check password
+account	requisite	/usr/local/samba/lib/security/pam_debug.so acct=authtok_expired
+# He is let in.  The default quota and the home folder are made at the login
+# like by the smbd of QNAP; that has no say in the answer, "ignore" is not yes.
+account	[default=ignore]	/usr/local/samba/lib/security/pam_exec.so quiet /usr/local/samba/sbin/smb_account_check home
+account	required	/usr/local/samba/lib/security/pam_permit.so
+
+# smbd opens a session, nothing is left to do for it.
+session	required	/usr/local/samba/lib/security/pam_permit.so
+
+# Nobody is authenticated here.  With "encrypt passwords = no" smbd leaves the
+# plain password to PAM, and would take any if this said yes.
+auth	required	/usr/local/samba/lib/security/pam_deny.so
+
+# smbd keeps the passwords in smbpasswd, not here.
+password	required	/usr/local/samba/lib/security/pam_deny.so

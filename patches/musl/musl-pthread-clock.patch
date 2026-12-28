@@ -1,0 +1,181 @@
+--- a/include/pthread.h
++++ b/include/pthread.h
+@@ -108,6 +108,7 @@
+ int pthread_mutex_unlock(pthread_mutex_t *);
+ int pthread_mutex_trylock(pthread_mutex_t *);
+ int pthread_mutex_timedlock(pthread_mutex_t *__restrict, const struct timespec *__restrict);
++int pthread_mutex_clocklock(pthread_mutex_t *__restrict, clockid_t, const struct timespec *__restrict);
+ int pthread_mutex_destroy(pthread_mutex_t *);
+ int pthread_mutex_consistent(pthread_mutex_t *);
+ 
+@@ -118,6 +119,7 @@
+ int pthread_cond_destroy(pthread_cond_t *);
+ int pthread_cond_wait(pthread_cond_t *__restrict, pthread_mutex_t *__restrict);
+ int pthread_cond_timedwait(pthread_cond_t *__restrict, pthread_mutex_t *__restrict, const struct timespec *__restrict);
++int pthread_cond_clockwait(pthread_cond_t *__restrict, pthread_mutex_t *__restrict, clockid_t, const struct timespec *__restrict);
+ int pthread_cond_broadcast(pthread_cond_t *);
+ int pthread_cond_signal(pthread_cond_t *);
+ 
+@@ -126,9 +128,11 @@
+ int pthread_rwlock_rdlock(pthread_rwlock_t *);
+ int pthread_rwlock_tryrdlock(pthread_rwlock_t *);
+ int pthread_rwlock_timedrdlock(pthread_rwlock_t *__restrict, const struct timespec *__restrict);
++int pthread_rwlock_clockrdlock(pthread_rwlock_t *__restrict, clockid_t, const struct timespec *__restrict);
+ int pthread_rwlock_wrlock(pthread_rwlock_t *);
+ int pthread_rwlock_trywrlock(pthread_rwlock_t *);
+ int pthread_rwlock_timedwrlock(pthread_rwlock_t *__restrict, const struct timespec *__restrict);
++int pthread_rwlock_clockwrlock(pthread_rwlock_t *__restrict, clockid_t, const struct timespec *__restrict);
+ int pthread_rwlock_unlock(pthread_rwlock_t *);
+ 
+ int pthread_spin_init(pthread_spinlock_t *, int);
+--- a/src/thread/pthread_cond_timedwait.c
++++ b/src/thread/pthread_cond_timedwait.c
+@@ -59,10 +59,10 @@
+ 	LEAVING,
+ };
+ 
+-int __pthread_cond_timedwait(pthread_cond_t *restrict c, pthread_mutex_t *restrict m, const struct timespec *restrict ts)
++static int cond_wait(pthread_cond_t *restrict c, pthread_mutex_t *restrict m, clockid_t clock, const struct timespec *restrict ts)
+ {
+ 	struct waiter node = { 0 };
+-	int e, seq, clock = c->_c_clock, cs, shared=0, oldstate, tmp;
++	int e, seq, cs, shared=0, oldstate, tmp;
+ 	volatile int *fut;
+ 
+ 	if ((m->_m_type&15) && (m->_m_lock&INT_MAX) != __pthread_self()->tid)
+@@ -171,6 +171,18 @@
+ 	}
+ 
+ 	return e;
++}
++
++int __pthread_cond_timedwait(pthread_cond_t *restrict c, pthread_mutex_t *restrict m, const struct timespec *restrict ts)
++{
++	return cond_wait(c, m, c->_c_clock, ts);
++}
++
++int pthread_cond_clockwait(pthread_cond_t *restrict c, pthread_mutex_t *restrict m, clockid_t clock, const struct timespec *restrict ts)
++{
++	if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)
++		return EINVAL;
++	return cond_wait(c, m, clock, ts);
+ }
+ 
+ int __private_cond_signal(pthread_cond_t *c, int n)
+--- a/src/thread/pthread_mutex_timedlock.c
++++ b/src/thread/pthread_mutex_timedlock.c
+@@ -53,7 +53,7 @@
+ 	return e;
+ }
+ 
+-int __pthread_mutex_timedlock(pthread_mutex_t *restrict m, const struct timespec *restrict at)
++static int mutex_lock(pthread_mutex_t *restrict m, clockid_t clock, const struct timespec *restrict at)
+ {
+ 	__mutex_static_type(m);
+ 	if ((m->_m_type&15) == PTHREAD_MUTEX_NORMAL
+@@ -66,7 +66,9 @@
+ 	r = __pthread_mutex_trylock(m);
+ 	if (r != EBUSY) return r;
+ 
+-	if (type&8) return pthread_mutex_timedlock_pi(m, at);
++	/* FUTEX_LOCK_PI has no other clock. */
++	if (type&8) return clock == CLOCK_REALTIME ?
++		pthread_mutex_timedlock_pi(m, at) : EINVAL;
+ 	
+ 	int spins = 100;
+ 	while (spins-- && m->_m_lock && !m->_m_waiters) a_spin();
+@@ -83,11 +85,23 @@
+ 		a_inc(&m->_m_waiters);
+ 		t = r | 0x80000000;
+ 		a_cas(&m->_m_lock, r, t);
+-		r = __timedwait(&m->_m_lock, t, CLOCK_REALTIME, at, priv);
++		r = __timedwait(&m->_m_lock, t, clock, at, priv);
+ 		a_dec(&m->_m_waiters);
+ 		if (r && r != EINTR) break;
+ 	}
+ 	return r;
++}
++
++int __pthread_mutex_timedlock(pthread_mutex_t *restrict m, const struct timespec *restrict at)
++{
++	return mutex_lock(m, CLOCK_REALTIME, at);
++}
++
++int pthread_mutex_clocklock(pthread_mutex_t *restrict m, clockid_t clock, const struct timespec *restrict at)
++{
++	if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)
++		return EINVAL;
++	return mutex_lock(m, clock, at);
+ }
+ 
+ weak_alias(__pthread_mutex_timedlock, pthread_mutex_timedlock);
+--- a/src/thread/pthread_rwlock_timedrdlock.c
++++ b/src/thread/pthread_rwlock_timedrdlock.c
+@@ -1,6 +1,6 @@
+ #include "pthread_impl.h"
+ 
+-int __pthread_rwlock_timedrdlock(pthread_rwlock_t *restrict rw, const struct timespec *restrict at)
++static int rdlock(pthread_rwlock_t *restrict rw, clockid_t clock, const struct timespec *restrict at)
+ {
+ 	int r, t;
+ 
+@@ -15,11 +15,23 @@
+ 		t = r | 0x80000000;
+ 		a_inc(&rw->_rw_waiters);
+ 		a_cas(&rw->_rw_lock, r, t);
+-		r = __timedwait(&rw->_rw_lock, t, CLOCK_REALTIME, at, rw->_rw_shared^128);
++		r = __timedwait(&rw->_rw_lock, t, clock, at, rw->_rw_shared^128);
+ 		a_dec(&rw->_rw_waiters);
+ 		if (r && r != EINTR) return r;
+ 	}
+ 	return r;
++}
++
++int __pthread_rwlock_timedrdlock(pthread_rwlock_t *restrict rw, const struct timespec *restrict at)
++{
++	return rdlock(rw, CLOCK_REALTIME, at);
++}
++
++int pthread_rwlock_clockrdlock(pthread_rwlock_t *restrict rw, clockid_t clock, const struct timespec *restrict at)
++{
++	if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)
++		return EINVAL;
++	return rdlock(rw, clock, at);
+ }
+ 
+ weak_alias(__pthread_rwlock_timedrdlock, pthread_rwlock_timedrdlock);
+--- a/src/thread/pthread_rwlock_timedwrlock.c
++++ b/src/thread/pthread_rwlock_timedwrlock.c
+@@ -1,6 +1,6 @@
+ #include "pthread_impl.h"
+ 
+-int __pthread_rwlock_timedwrlock(pthread_rwlock_t *restrict rw, const struct timespec *restrict at)
++static int wrlock(pthread_rwlock_t *restrict rw, clockid_t clock, const struct timespec *restrict at)
+ {
+ 	int r, t;
+ 	
+@@ -15,11 +15,23 @@
+ 		t = r | 0x80000000;
+ 		a_inc(&rw->_rw_waiters);
+ 		a_cas(&rw->_rw_lock, r, t);
+-		r = __timedwait(&rw->_rw_lock, t, CLOCK_REALTIME, at, rw->_rw_shared^128);
++		r = __timedwait(&rw->_rw_lock, t, clock, at, rw->_rw_shared^128);
+ 		a_dec(&rw->_rw_waiters);
+ 		if (r && r != EINTR) return r;
+ 	}
+ 	return r;
++}
++
++int __pthread_rwlock_timedwrlock(pthread_rwlock_t *restrict rw, const struct timespec *restrict at)
++{
++	return wrlock(rw, CLOCK_REALTIME, at);
++}
++
++int pthread_rwlock_clockwrlock(pthread_rwlock_t *restrict rw, clockid_t clock, const struct timespec *restrict at)
++{
++	if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)
++		return EINVAL;
++	return wrlock(rw, clock, at);
+ }
+ 
+ weak_alias(__pthread_rwlock_timedwrlock, pthread_rwlock_timedwrlock);

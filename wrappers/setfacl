@@ -1,0 +1,150 @@
+#!/bin/bash
+# setfacl of Alpine, taking the names and the directories like QNAP's does.
+#
+# libuLinux_nasacl.so writes the names into the entries as they are, for
+# example "u:DOMAIN\1234:rwx".  setfacl of Alpine reads \123 as an octal
+# number, and takes a name made of digits as an id before it looks for the
+# name.  Both would give the permission to somebody else.  "NAME[LDAP]" is a
+# user or a group of the LDAP server.
+#
+# With -R, a symbolic link to a directory on the command line (/share/Public)
+# is followed.  QNAP's went down into it without -R too, which was a mistake of
+# acl 2.2.49; that is not kept.
+real=/lib/alpine/bin/setfacl
+
+# local_id file name: $id is the id in the file, or nothing
+local_id() {
+	local line nl='
+'
+	id=
+	IFS= read -r -d '' line <$1
+	line=$nl$line
+	case $line in
+	*"$nl$2:"*)
+		line=${line#*"$nl$2:"}
+		line=${line%%"$nl"*}
+		line=${line#*:}
+		id=${line%%:*}
+		;;
+	esac
+}
+
+# convert text: $acl is the entries with the names Alpine's reads
+convert() {
+	local rest=$1, entry head name file	# each entry ends with a comma
+	acl=
+	case $1 in
+	*\\*|*:[0-9]*|[0-9]*|*'[LDAP]'*) ;;
+	*)	acl=$1; return ;;
+	esac
+	while [ -n "$rest" ]; do
+		entry=${rest%%,*}
+		rest=${rest#*,}
+		head=
+		case $entry in
+		d:*|default:*)
+			head=${entry%%:*}:
+			entry=${entry#*:}
+			;;
+		esac
+		file=/etc/passwd
+		case $entry in
+		u:*|user:*)
+			head=$head${entry%%:*}:
+			entry=${entry#*:}
+			;;
+		g:*|group:*)
+			head=$head${entry%%:*}:
+			entry=${entry#*:}
+			file=/etc/group
+			;;
+		esac
+		name=${entry%%:*}
+		id=$name
+		case $name in
+		''|*[!0-9]*) ;;
+		*)	local_id $file "$name"; id=${id:-$name} ;;
+		esac
+		# the one of the LDAP server, not a local one of the same name
+		case $name in
+		[!\[]*'[LDAP]'*)
+			local_id $file "${name%%[*}"
+			if [ -n "$id" ]; then
+				echo "setfacl: $name: the local ${name%%[*} hides it" >&2
+				exit 2
+			fi
+			id=${name%%[*}
+			;;
+		esac
+		acl=$acl,$head${id//\\/\\\\}${entry#"$name"}
+	done
+	acl=${acl#,}
+}
+
+# The options, sorted out like getopt_long() does.
+args=()
+files=()
+recursive= links=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--)
+		shift
+		files+=("$@")
+		break
+		;;
+	--set=*|--modify=*|--remove=*)
+		convert "${1#*=}"
+		args+=("${1%%=*}=$acl")
+		;;
+	--set|--modify|--remove)
+		[ $# -gt 1 ] || exec $real "$1"
+		convert "$2"
+		args+=("$1" "$acl")
+		shift
+		;;
+	--set-file|--modify-file|--remove-file|--restore)
+		[ $# -gt 1 ] || exec $real "$1"
+		args+=("$1" "$2")
+		shift
+		;;
+	--recursive)	recursive=yes; args+=("$1") ;;
+	--logical|--physical)	links=yes; args+=("$1") ;;
+	--*)	args+=("$1") ;;
+	-?*)
+		opts=${1#-}
+		while [ -n "$opts" ]; do
+			opt=${opts%"${opts#?}"}
+			opts=${opts#?}
+			case $opt in
+			R)	recursive=yes ;;
+			[LP])	links=yes ;;
+			[mxMX])
+				if [ -z "$opts" ]; then
+					[ $# -gt 1 ] || exec $real "-$opt"
+					opts=$2
+					shift
+				fi
+				acl=$opts
+				case $opt in
+				[mx])	convert "$opts" ;;
+				esac
+				args+=("-$opt" "$acl")
+				break
+				;;
+			esac
+			args+=("-$opt")
+		done
+		;;
+	*)	files+=("$1") ;;
+	esac
+	shift
+done
+
+if [ -n "$recursive" ] && [ -z "$links" ]; then
+	for i in "${!files[@]}"; do
+		if [ -L "${files[i]}" ] && [ -d "${files[i]}" ]; then
+			files[i]=${files[i]%/}/.
+		fi
+	done
+fi
+exec $real "${args[@]}" -- "${files[@]}"

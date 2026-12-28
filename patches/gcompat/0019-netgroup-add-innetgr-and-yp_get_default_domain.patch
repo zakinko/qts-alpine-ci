@@ -1,0 +1,163 @@
+From db4e2595fdb84b6e32e8fe5282a004357358638b Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:17:15 +0900
+Subject: [PATCH 19/22] netgroup: add innetgr and yp_get_default_domain
+
+Only /etc/netgroup is read.  Answering no without looking would turn off
+the rules of a program that keep out the members of a netgroup.
+---
+ libgcompat/netgroup.c | 142 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 142 insertions(+)
+ create mode 100644 libgcompat/netgroup.c
+
+diff --git a/libgcompat/netgroup.c b/libgcompat/netgroup.c
+new file mode 100644
+index 0000000..407025d
+--- /dev/null
++++ b/libgcompat/netgroup.c
+@@ -0,0 +1,142 @@
++#define _GNU_SOURCE /* getline */
++#include <netdb.h>  /* innetgr */
++#include <stddef.h> /* NULL, size_t */
++#include <stdio.h>  /* FILE, fopen, getline */
++#include <stdlib.h> /* free, realloc */
++#include <string.h> /* strcmp, strcspn, strlen, strspn */
++#include <strings.h> /* strncasecmp */
++#include <unistd.h> /* getdomainname */
++
++#define BLANK " \t\n"
++#define MAX_DEPTH 16
++#define YPERR_NODOM 12
++
++/**
++ * Compare a field of a triple.  An empty one stands for anything, and so does
++ * NULL in the call.
++ */
++static int matches(const char *field, size_t len, const char *wanted,
++                   int ignore_case)
++{
++	while (len > 0 && strchr(BLANK, field[0])) {
++		++field;
++		--len;
++	}
++	while (len > 0 && strchr(BLANK, field[len - 1])) {
++		--len;
++	}
++	if (len == 0 || wanted == NULL) {
++		return 1;
++	}
++
++	return strlen(wanted) == len
++	    && (ignore_case ? strncasecmp : strncmp)(field, wanted, len) == 0;
++}
++
++/**
++ * Read a line, with the ones it is continued on.
++ */
++static char *read_line(FILE *file)
++{
++	char *line = NULL, *more = NULL, *new;
++	size_t size = 0, len = 0;
++	ssize_t n;
++
++	while ((n = getline(&more, &size, file)) > 0) {
++		new = realloc(line, len + n + 1);
++		if (new == NULL) {
++			free(line);
++			line = NULL;
++			break;
++		}
++		line = new;
++		memcpy(line + len, more, n + 1);
++		len += n;
++		if (len < 2 || strcmp(line + len - 2, "\\\n") != 0) {
++			break;
++		}
++		len -= 2;
++		line[len] = '\0';
++	}
++	free(more);
++
++	return line;
++}
++
++static int in_group(const char *netgroup, const char *host, const char *user,
++                    const char *domain, int depth)
++{
++	FILE *file;
++	char *line, *s;
++	int found = 0;
++
++	if (depth > MAX_DEPTH || (file = fopen("/etc/netgroup", "re")) == NULL) {
++		return 0;
++	}
++	while (!found && (line = read_line(file)) != NULL) {
++		s = line + strspn(line, BLANK);
++		if (strcspn(s, BLANK) != strlen(netgroup)
++		    || strncmp(s, netgroup, strlen(netgroup)) != 0) {
++			free(line);
++			continue;
++		}
++		s += strlen(netgroup);
++		while (!found && *(s += strspn(s, BLANK)) != '\0' && *s != '#') {
++			if (*s == '(') {
++				const char *h = s + 1;
++				size_t hl = strcspn(h, ",)");
++				const char *u = h + hl + (h[hl] == ',');
++				size_t ul = strcspn(u, ",)");
++				const char *d = u + ul + (u[ul] == ',');
++				size_t dl = strcspn(d, ",)");
++
++				if (h[hl] != ',' || u[ul] != ',' || d[dl] != ')') {
++					break;
++				}
++				found = matches(h, hl, host, 1)
++				    && matches(u, ul, user, 0)
++				    && matches(d, dl, domain, 1);
++				s = (char *) d + dl + 1;
++			} else {
++				size_t len = strcspn(s, BLANK);
++				int last = s[len] == '\0';
++
++				s[len] = '\0';
++				found = in_group(s, host, user, domain, depth + 1);
++				s += len + !last;
++			}
++		}
++		free(line);
++	}
++	fclose(file);
++
++	return found;
++}
++
++/**
++ * Tell whether a host, user and domain are in a netgroup of /etc/netgroup.
++ *
++ * musl has no netgroups.  The other sources that glibc knows, such as NIS, are
++ * not supported.
++ */
++int innetgr(const char *netgroup, const char *host, const char *user,
++            const char *domain)
++{
++	return in_group(netgroup, host, user, domain, 0);
++}
++
++/**
++ * Get the NIS domain.
++ */
++int yp_get_default_domain(char **domain)
++{
++	static char name[65];
++
++	if (getdomainname(name, sizeof(name)) != 0 || name[0] == '\0'
++	    || strcmp(name, "(none)") == 0) {
++		return YPERR_NODOM;
++	}
++	*domain = name;
++
++	return 0;
++}
+-- 
+2.54.0 (Apple Git-157)
+

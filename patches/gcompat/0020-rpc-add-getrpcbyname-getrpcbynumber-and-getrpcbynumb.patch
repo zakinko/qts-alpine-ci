@@ -1,0 +1,158 @@
+From 2b9c3f52ad27e7c5fdef65a3707feff9bf35fd65 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 01:17:15 +0900
+Subject: [PATCH 20/22] rpc: add getrpcbyname, getrpcbynumber and
+ getrpcbynumber_r
+
+---
+ libgcompat/rpc.c | 138 +++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 138 insertions(+)
+ create mode 100644 libgcompat/rpc.c
+
+diff --git a/libgcompat/rpc.c b/libgcompat/rpc.c
+new file mode 100644
+index 0000000..bbd1721
+--- /dev/null
++++ b/libgcompat/rpc.c
+@@ -0,0 +1,138 @@
++#define _GNU_SOURCE /* getline */
++#include <errno.h>  /* ERANGE */
++#include <stddef.h> /* NULL, size_t */
++#include <stdint.h> /* uintptr_t */
++#include <stdio.h>  /* FILE, fopen, getline */
++#include <stdlib.h> /* free, strtoul */
++#include <string.h> /* memcpy, strcmp, strcspn, strtok_r */
++
++/* musl does not have this, only libtirpc does. */
++struct rpcent {
++	char *r_name;
++	char **r_aliases;
++	int r_number;
++};
++
++#define MAX_ALIASES 35
++
++/**
++ * Look for a line of /etc/rpc, by name or, if that is NULL, by number.
++ *
++ * The entry points into line, which the caller has to free.
++ */
++static int find_rpc(const char *name, int number, struct rpcent *rpc,
++                    char **aliases, char **line)
++{
++	FILE *file = fopen("/etc/rpc", "re");
++	size_t size = 0;
++	int found = 0;
++
++	*line = NULL;
++	if (file == NULL) {
++		return 0;
++	}
++	while (!found && getline(line, &size, file) > 0) {
++		char *save, *value, *end;
++		int n = 0;
++
++		(*line)[strcspn(*line, "#\n")] = '\0';
++		rpc->r_name = strtok_r(*line, " \t", &save);
++		value = strtok_r(NULL, " \t", &save);
++		if (rpc->r_name == NULL || value == NULL) {
++			continue;
++		}
++		rpc->r_number = strtoul(value, &end, 10);
++		if (*end != '\0') {
++			continue;
++		}
++		found = name != NULL ? strcmp(name, rpc->r_name) == 0
++		                     : number == rpc->r_number;
++		while (n < MAX_ALIASES
++		       && (aliases[n] = strtok_r(NULL, " \t", &save)) != NULL) {
++			found |= name != NULL && strcmp(name, aliases[n]) == 0;
++			++n;
++		}
++		aliases[n] = NULL;
++		rpc->r_aliases = aliases;
++	}
++	fclose(file);
++
++	return found;
++}
++
++static struct rpcent *get_rpc(const char *name, int number)
++{
++	static struct rpcent rpc;
++	static char *aliases[MAX_ALIASES + 1], *line;
++
++	free(line);
++
++	return find_rpc(name, number, &rpc, aliases, &line) ? &rpc : NULL;
++}
++
++/**
++ * Get an entry of the RPC database by name.
++ */
++struct rpcent *getrpcbyname(const char *name)
++{
++	return get_rpc(name, 0);
++}
++
++/**
++ * Get an entry of the RPC database by number.
++ */
++struct rpcent *getrpcbynumber(int number)
++{
++	return get_rpc(NULL, number);
++}
++
++/**
++ * Get an entry of the RPC database by number, without static data.
++ */
++int getrpcbynumber_r(int number, struct rpcent *rpc, char *buf, size_t len,
++                     struct rpcent **result)
++{
++	char *aliases[MAX_ALIASES + 1], *line, **list, *s, *end = buf + len;
++	size_t n = 0, pad = -(uintptr_t) buf % sizeof(char *);
++	int ret = 0;
++
++	*result = NULL;
++	if (find_rpc(NULL, number, rpc, aliases, &line)) {
++		while (aliases[n++] != NULL) {
++		}
++		if (len < pad || (len - pad) / sizeof(char *) < n) {
++			ret = ERANGE;
++			goto out;
++		}
++		list = (char **) (buf + pad);
++		s = (char *) (list + n);
++		for (size_t i = 0; i <= n; ++i) {
++			/* the name, and then the aliases */
++			char *from = i == 0 ? rpc->r_name : aliases[i - 1];
++			size_t size;
++
++			if (from == NULL) {
++				list[i - 1] = NULL;
++				break;
++			}
++			size = strlen(from) + 1;
++			if (size > (size_t) (end - s)) {
++				ret = ERANGE;
++				goto out;
++			}
++			memcpy(s, from, size);
++			if (i == 0) {
++				rpc->r_name = s;
++			} else {
++				list[i - 1] = s;
++			}
++			s += size;
++		}
++		rpc->r_aliases = list;
++		*result = rpc;
++	}
++out:
++	free(line);
++
++	return ret;
++}
+-- 
+2.54.0 (Apple Git-157)
+

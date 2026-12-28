@@ -1,0 +1,46 @@
+#!/bin/sh
+#
+# ldconfig: the one of QTS is part of glibc, and musl has no cache.
+#
+#	ldconfig	take the directories of /etc/ld.so.conf into the path of musl
+#	ldconfig -p	list the libraries of that path, as glibc prints its cache
+#
+# find_library() of Python reads the list; without it there is no libudev for
+# Virtualization Station.  The other options have nothing to do here.
+
+path=/etc/ld-musl-x86_64.path
+conf=/etc/ld.so.conf
+
+list()
+{
+	while read -r dir; do
+		for f in "$dir"/lib*.so "$dir"/lib*.so.*; do
+			[ -f "$f" ] && echo "	${f##*/} (libc6,x86-64) => $f"
+		done
+	done < $path | sort -r
+}
+
+update()
+{
+	while read -r dir rest; do
+		case "$dir" in
+		/*)	;;
+		*)	continue ;;
+		esac
+		grep -qxF -- "$dir" $path || echo "$dir" >> $path
+	done < $conf
+}
+
+print=no
+while getopts "nNvXpVilf:C:r:c:" opt; do
+	[ "$opt" = p ] && print=yes
+done
+
+if [ $print = yes ]; then
+	libs=`list`
+	echo "`echo "$libs" | grep -c .` libs found in cache \`$path'"
+	echo "$libs"
+elif [ $# -eq 0 -a -f $conf ]; then
+	update
+fi
+exit 0

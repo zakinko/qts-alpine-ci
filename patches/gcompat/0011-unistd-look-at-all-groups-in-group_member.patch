@@ -1,0 +1,65 @@
+From 138ad53f2caf87578d9640b184a4ac4dc6e168fc Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 11/22] unistd: look at all groups in group_member
+
+NGROUPS_MAX is 32 in musl, while Linux allows 65536.  With more groups
+than that getgroups() failed, and the process was in none of them.
+---
+ libgcompat/unistd.c | 26 +++++++++++++++++---------
+ 1 file changed, 17 insertions(+), 9 deletions(-)
+
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index c4d5d8e..712c701 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -1,12 +1,12 @@
+ 
+ #include <assert.h> /* assert */
+ #include <fcntl.h>  /* O_CREAT */
+-#include <limits.h> /* NGROUPS_MAX */
++#include <limits.h> /* PATH_MAX */
+ #include <stddef.h> /* NULL, size_t */
+ #include <unistd.h> /* confstr, getcwd, getgroups, ... */
+ #include <errno.h>  /* ENOSYS, ENOMEM */
+ #include <stdarg.h> /* va_list, va_start, va_end */
+-#include <stdlib.h> /* calloc */
++#include <stdlib.h> /* calloc, free */
+ #include <dlfcn.h>  /* dlsym */
+ #include <string.h> /* strcmp */
+ #include <sys/syscall.h> /* SYS_close_range */
+@@ -175,16 +175,24 @@ int __ttyname_r_chk(int fd, char *name, size_t namelen, size_t buflen)
+  */
+ int group_member(gid_t gid)
+ {
+-	gid_t groups[NGROUPS_MAX];
+-	int ngroups = getgroups(NGROUPS_MAX, groups);
++	gid_t *groups;
++	int found = 0;
++	int ngroups = getgroups(0, NULL);
+ 
+-	for (int i = 0; i < ngroups; ++i) {
+-		if (groups[i] == gid) {
+-			return 1;
+-		}
++	if (ngroups <= 0) {
++		return 0;
++	}
++	groups = calloc(ngroups, sizeof(*groups));
++	if (groups == NULL) {
++		return 0;
++	}
++	ngroups = getgroups(ngroups, groups);
++	for (int i = 0; i < ngroups && !found; ++i) {
++		found = groups[i] == gid;
+ 	}
++	free(groups);
+ 
+-	return 0;
++	return found;
+ }
+ 
+ #ifndef LOADER
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,22 @@
+--- a/src/time/strptime.c
++++ b/src/time/strptime.c
+@@ -207,15 +207,17 @@
+ 			s += 5;
+ 			break;
+ 		case 'Z':
++			/* tzname is null until the zone is loaded */
++			tzset();
+ 			if (!strncmp(s, tzname[0], len = strlen(tzname[0]))) {
+ 				tm->tm_isdst = 0;
+ 				s += len;
+-			} else if (!strncmp(s, tzname[1], len=strlen(tzname[1]))) {
++			} else if (*tzname[1] && !strncmp(s, tzname[1], len=strlen(tzname[1]))) {
+ 				tm->tm_isdst = 1;
+ 				s += len;
+ 			} else {
+ 				/* FIXME: is this supposed to be an error? */
+-				while ((*s|32)-'a' <= 'z'-'a') s++;
++				while (isalpha(*s)) s++;
+ 			}
+ 			break;
+ 		case '%':

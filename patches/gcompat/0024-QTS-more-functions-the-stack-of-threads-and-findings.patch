@@ -1,0 +1,768 @@
+From 238a072fc35264779b1d3c61d82107b0ee5f284e Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 02:04:04 +0900
+Subject: [PATCH] QTS: more functions, the stack of threads, and findings of
+ the review
+
+---
+ Makefile              |   1 +
+ libgcompat/fcntl.c    |   7 ++-
+ libgcompat/internal.c |   2 +-
+ libgcompat/internal.h |   4 ++
+ libgcompat/isoc23.c   |  90 +++++++++++++++++++++++++++--
+ libgcompat/malloc.c   |  13 +++++
+ libgcompat/netgroup.c |  52 ++++++++++++++---
+ libgcompat/pthread.c  |  83 +++++++++++++++++++++++++++
+ libgcompat/pwd.c      |  67 ++++++++++++++++------
+ libgcompat/readlink.c |   2 +-
+ libgcompat/regex.c    | 130 ++++++++++++++++++++++++++++++++++++++++++
+ libgcompat/time.c     |  10 ++++
+ libgcompat/unistd.c   |  11 ++--
+ libgcompat/utmp.c     |  18 ++++++
+ 14 files changed, 450 insertions(+), 40 deletions(-)
+ create mode 100644 libgcompat/regex.c
+
+diff --git a/Makefile b/Makefile
+index 542b1d7..5316688 100644
+--- a/Makefile
++++ b/Makefile
+@@ -25,6 +25,7 @@ LIBGCOMPAT_SRC = \
+ 	libgcompat/random_r.c		\
+ 	libgcompat/readlink.c		\
+ 	libgcompat/realpath.c		\
++	libgcompat/regex.c		\
+ 	libgcompat/resolv.c		\
+ 	libgcompat/resource.c		\
+ 	libgcompat/rpc.c		\
+diff --git a/libgcompat/fcntl.c b/libgcompat/fcntl.c
+index c4b14f9..70fb0ca 100644
+--- a/libgcompat/fcntl.c
++++ b/libgcompat/fcntl.c
+@@ -1,5 +1,6 @@
+-#include <assert.h>	/* assert */
+-#include <fcntl.h>	/* posix_fallocate */
++#include <fcntl.h>	/* openat, posix_fallocate */
++
++#include "internal.h"	/* GCOMPAT__assert_with_reason, NEEDS_MODE */
+ 
+ typedef long long off64_t;
+ 
+@@ -16,7 +17,7 @@ int posix_fallocate64(int fd, off64_t offset, off64_t len)
+  */
+ int __openat_2(int fd, const char *path, int oflag)
+ {
+-	assert(!(oflag & O_CREAT));
++	GCOMPAT__assert_with_reason(!NEEDS_MODE(oflag), "openat without a mode\n");
+ 
+ 	return openat(fd, path, oflag);
+ }
+diff --git a/libgcompat/internal.c b/libgcompat/internal.c
+index ca7e6a7..7437c90 100644
+--- a/libgcompat/internal.c
++++ b/libgcompat/internal.c
+@@ -80,7 +80,7 @@ static int has_count(const void *format, int wide)
+ 			conversion = c == L'%';
+ 		} else if (c == L'n') {
+ 			return 1;
+-		} else if (c > 127 || !strchr("0123456789$*.+-# 'Ihljztq", c)) {
++		} else if (c < 0 || c > 127 || !strchr("0123456789$*.+-# 'Ihljztq", c)) {
+ 			/* anything but flags, width, precision and length */
+ 			conversion = 0;
+ 		}
+diff --git a/libgcompat/internal.h b/libgcompat/internal.h
+index b222dc0..ffa0059 100644
+--- a/libgcompat/internal.h
++++ b/libgcompat/internal.h
+@@ -6,6 +6,10 @@ void GCOMPAT__panic(const char *fmt, ...) __attribute__((noreturn));
+ /* for the *printf_chk functions; the format is wchar_t if wide is not zero */
+ void GCOMPAT__check_format(int flag, const void *format, int wide);
+ 
++/* whether open() takes a third argument with these flags */
++#define NEEDS_MODE(oflag)                                                      \
++	(((oflag) & O_CREAT) || ((oflag) & O_TMPFILE) == O_TMPFILE)
++
+ #define GCOMPAT__assert_with_reason(chk, ...)                                  \
+ 	do {                                                                   \
+ 		if (!(chk)) {                                                  \
+diff --git a/libgcompat/isoc23.c b/libgcompat/isoc23.c
+index aae17ea..05c5372 100644
+--- a/libgcompat/isoc23.c
++++ b/libgcompat/isoc23.c
+@@ -2,10 +2,12 @@
+ #include <errno.h>    /* errno, ERANGE */
+ #include <inttypes.h> /* intmax_t, uintmax_t */
+ #include <limits.h>   /* LONG_MIN, LLONG_MIN, ULONG_MAX, ULLONG_MAX */
++#include <locale.h>   /* locale_t */
+ #include <stdarg.h>   /* va_list, va_start, va_end */
+ #include <stdio.h>    /* FILE, v*scanf */
+ #include <stdlib.h>   /* strto* */
+ #include <wchar.h>    /* wcsto* */
++#include <wctype.h>   /* iswspace */
+ 
+ /*
+  * glibc 2.38 and later have programs built as C23 or with _GNU_SOURCE call
+@@ -112,6 +114,30 @@ uintmax_t __isoc23_strtoumax(const char *nptr, char **endptr, int base)
+ 	return __isoc23_strtoull(nptr, endptr, base);
+ }
+ 
++/* musl has no number formats that depend on the locale */
++long __isoc23_strtol_l(const char *nptr, char **endptr, int base, locale_t loc)
++{
++	return __isoc23_strtol(nptr, endptr, base);
++}
++
++long long __isoc23_strtoll_l(const char *nptr, char **endptr, int base,
++                             locale_t loc)
++{
++	return __isoc23_strtoll(nptr, endptr, base);
++}
++
++unsigned long __isoc23_strtoul_l(const char *nptr, char **endptr, int base,
++                                 locale_t loc)
++{
++	return __isoc23_strtoul(nptr, endptr, base);
++}
++
++unsigned long long __isoc23_strtoull_l(const char *nptr, char **endptr,
++                                       int base, locale_t loc)
++{
++	return __isoc23_strtoull(nptr, endptr, base);
++}
++
+ /*
+  * The scanf() family.  In glibc %i takes a "0b" prefix here, and %b is a
+  * conversion.  musl has neither, so they are not supported.
+@@ -167,26 +193,78 @@ int __isoc23_sscanf(const char *s, const char *format, ...)
+ 	return ret;
+ }
+ 
+-/*
+- * The wide strings do not get the "0b" prefix, as it is with scanf().
++/**
++ * Convert a wide number with a "0b" prefix, as strtobin().
+  */
++static int wcstobin(const wchar_t *nptr, wchar_t **endptr, int base,
++                    unsigned long long limit, unsigned long long *result)
++{
++	const wchar_t *ws = nptr;
++	char *s, *end;
++	size_t blank, len = 0;
++	int found;
++
++	if (base != 0 && base != 2) {
++		return 0;
++	}
++	while (iswspace(*ws)) {
++		++ws;
++	}
++	blank = ws - nptr;
++	while (ws[len] != L'\0' && wcschr(L"+-01bB", ws[len]) != NULL) {
++		++len;
++	}
++	/* most numbers have no prefix */
++	if (wcspbrk(ws, L"bB") == NULL || (s = malloc(len + 1)) == NULL) {
++		return 0;
++	}
++	for (size_t i = 0; i < len; ++i) {
++		s[i] = ws[i];
++	}
++	s[len] = '\0';
++	found = strtobin(s, &end, base, limit, result);
++	if (found && endptr != NULL) {
++		*endptr = (wchar_t *) nptr + blank + (end - s);
++	}
++	free(s);
++
++	return found;
++}
++
+ long __isoc23_wcstol(const wchar_t *nptr, wchar_t **endptr, int base)
+ {
+-	return wcstol(nptr, endptr, base);
++	unsigned long long value;
++
++	return wcstobin(nptr, endptr, base, -(unsigned long long) LONG_MIN,
++	                &value)
++	    ? (long) value
++	    : wcstol(nptr, endptr, base);
+ }
+ 
+ unsigned long __isoc23_wcstoul(const wchar_t *nptr, wchar_t **endptr, int base)
+ {
+-	return wcstoul(nptr, endptr, base);
++	unsigned long long value;
++
++	return wcstobin(nptr, endptr, base, ULONG_MAX, &value)
++	    ? value
++	    : wcstoul(nptr, endptr, base);
+ }
+ 
+ long long __isoc23_wcstoll(const wchar_t *nptr, wchar_t **endptr, int base)
+ {
+-	return wcstoll(nptr, endptr, base);
++	unsigned long long value;
++
++	return wcstobin(nptr, endptr, base, -(unsigned long long) LLONG_MIN, &value)
++	    ? (long long) value
++	    : wcstoll(nptr, endptr, base);
+ }
+ 
+ unsigned long long __isoc23_wcstoull(const wchar_t *nptr, wchar_t **endptr,
+                                      int base)
+ {
+-	return wcstoull(nptr, endptr, base);
++	unsigned long long value;
++
++	return wcstobin(nptr, endptr, base, ULLONG_MAX, &value)
++	    ? value
++	    : wcstoull(nptr, endptr, base);
+ }
+diff --git a/libgcompat/malloc.c b/libgcompat/malloc.c
+index 07fcc76..285197c 100644
+--- a/libgcompat/malloc.c
++++ b/libgcompat/malloc.c
+@@ -197,3 +197,16 @@ int mallopt(int param, int value)
+ {
+ 	return 1;
+ }
++
++/**
++ * Free memory, the size of which is known, as in C23.
++ */
++void free_sized(void *ptr, size_t size)
++{
++	free(ptr);
++}
++
++void free_aligned_sized(void *ptr, size_t alignment, size_t size)
++{
++	free(ptr);
++}
+diff --git a/libgcompat/netgroup.c b/libgcompat/netgroup.c
+index 407025d..4303d28 100644
+--- a/libgcompat/netgroup.c
++++ b/libgcompat/netgroup.c
+@@ -2,13 +2,12 @@
+ #include <netdb.h>  /* innetgr */
+ #include <stddef.h> /* NULL, size_t */
+ #include <stdio.h>  /* FILE, fopen, getline */
+-#include <stdlib.h> /* free, realloc */
+-#include <string.h> /* strcmp, strcspn, strlen, strspn */
++#include <stdlib.h> /* free, malloc, realloc */
++#include <string.h> /* strcmp, strcspn, strdup, strlen, strspn */
+ #include <strings.h> /* strncasecmp */
+ #include <unistd.h> /* getdomainname */
+ 
+ #define BLANK " \t\n"
+-#define MAX_DEPTH 16
+ #define YPERR_NODOM 12
+ 
+ /**
+@@ -63,14 +62,44 @@ static char *read_line(FILE *file)
+ 	return line;
+ }
+ 
++/* the names of the groups that were looked at */
++struct seen {
++	char *name;
++	struct seen *next;
++};
++
++/**
++ * Remember a group.  Returns 0 if it is known already, or cannot be stored.
++ */
++static int is_new(struct seen **seen, const char *netgroup)
++{
++	struct seen *entry;
++
++	for (entry = *seen; entry != NULL; entry = entry->next) {
++		if (strcmp(entry->name, netgroup) == 0) {
++			return 0;
++		}
++	}
++	entry = malloc(sizeof(*entry));
++	if (entry == NULL || (entry->name = strdup(netgroup)) == NULL) {
++		free(entry);
++		return 0;
++	}
++	entry->next = *seen;
++	*seen = entry;
++
++	return 1;
++}
++
+ static int in_group(const char *netgroup, const char *host, const char *user,
+-                    const char *domain, int depth)
++                    const char *domain, struct seen **seen)
+ {
+ 	FILE *file;
+ 	char *line, *s;
+ 	int found = 0;
+ 
+-	if (depth > MAX_DEPTH || (file = fopen("/etc/netgroup", "re")) == NULL) {
++	if (!is_new(seen, netgroup)
++	    || (file = fopen("/etc/netgroup", "re")) == NULL) {
+ 		return 0;
+ 	}
+ 	while (!found && (line = read_line(file)) != NULL) {
+@@ -102,7 +131,7 @@ static int in_group(const char *netgroup, const char *host, const char *user,
+ 				int last = s[len] == '\0';
+ 
+ 				s[len] = '\0';
+-				found = in_group(s, host, user, domain, depth + 1);
++				found = in_group(s, host, user, domain, seen);
+ 				s += len + !last;
+ 			}
+ 		}
+@@ -122,7 +151,16 @@ static int in_group(const char *netgroup, const char *host, const char *user,
+ int innetgr(const char *netgroup, const char *host, const char *user,
+             const char *domain)
+ {
+-	return in_group(netgroup, host, user, domain, 0);
++	struct seen *seen = NULL, *next;
++	int found = in_group(netgroup, host, user, domain, &seen);
++
++	for (; seen != NULL; seen = next) {
++		next = seen->next;
++		free(seen->name);
++		free(seen);
++	}
++
++	return found;
+ }
+ 
+ /**
+diff --git a/libgcompat/pthread.c b/libgcompat/pthread.c
+index a6c9c25..a3347fe 100644
+--- a/libgcompat/pthread.c
++++ b/libgcompat/pthread.c
+@@ -3,6 +3,9 @@
+ #include <fcntl.h>   /* O_CLOEXEC, O_RDONLY */
+ #include <pthread.h> /* pthread_atfork */
+ #include <sched.h>   /* sched_yield, CPU_ALLOC, CPU_FREE */
++#include <semaphore.h> /* sem_t, sem_timedwait */
++#include <sys/resource.h> /* getrlimit */
++#include <time.h>    /* clock_gettime */
+ #include <unistd.h>  /* close, open, read */
+ 
+ #include "alias.h" /* weak_alias */
+@@ -118,3 +121,83 @@ int pthread_rwlockattr_setkind_np(pthread_rwlockattr_t *attr, int kind)
+ {
+ 	return kind < 0 || kind > 2 ? EINVAL : 0;
+ }
++
++/**
++ * Wait for a semaphore until a point in time of the given clock.
++ *
++ * musl can only wait on CLOCK_REALTIME, which can be set.  So wait for no more
++ * than a second at a time, and look at the clock that was asked for.
++ */
++int sem_clockwait(sem_t *sem, clockid_t clock, const struct timespec *abstime)
++{
++	struct timespec now, until;
++
++	if (clock == CLOCK_REALTIME) {
++		return sem_timedwait(sem, abstime);
++	}
++	if (clock != CLOCK_MONOTONIC || abstime->tv_nsec < 0 ||
++	    abstime->tv_nsec >= 1000000000L) {
++		errno = EINVAL;
++		return -1;
++	}
++	for (;;) {
++		time_t sec;
++		long nsec;
++
++		clock_gettime(clock, &now);
++		clock_gettime(CLOCK_REALTIME, &until);
++		sec = abstime->tv_sec - now.tv_sec;
++		nsec = abstime->tv_nsec - now.tv_nsec;
++		if (nsec < 0) {
++			nsec += 1000000000L;
++			--sec;
++		}
++		if (abstime->tv_sec < now.tv_sec || sec < 0 ||
++		    (sec == 0 && nsec == 0)) {
++			if (sem_trywait(sem) == 0) {
++				return 0;
++			}
++			if (errno == EAGAIN) {
++				errno = ETIMEDOUT;
++			}
++			return -1;
++		}
++		if (sec > 0) {
++			++until.tv_sec;
++		} else if ((until.tv_nsec += nsec) >= 1000000000L) {
++			until.tv_nsec -= 1000000000L;
++			++until.tv_sec;
++		}
++		if (sem_timedwait(sem, &until) == 0) {
++			return 0;
++		}
++		if (errno != ETIMEDOUT) {
++			return -1;
++		}
++	}
++}
++
++/**
++ * Give threads the stack that they have in glibc.
++ *
++ * It has the size of the limit for the stack, which is usually 8 MB, and
++ * programs depend on that.  musl gives them 128 KB, and no more than 8 MB if it
++ * is asked to.  Only the part that is used takes memory.
++ */
++__attribute__((constructor)) static void set_stack_size(void)
++{
++	struct rlimit limit;
++	pthread_attr_t attr;
++
++	if (getrlimit(RLIMIT_STACK, &limit) != 0 ||
++	    pthread_attr_init(&attr) != 0) {
++		return;
++	}
++	if (limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur > 8 << 20) {
++		limit.rlim_cur = 8 << 20;
++	}
++	if (pthread_attr_setstacksize(&attr, limit.rlim_cur) == 0) {
++		pthread_setattr_default_np(&attr);
++	}
++	pthread_attr_destroy(&attr);
++}
+diff --git a/libgcompat/pwd.c b/libgcompat/pwd.c
+index 37b1636..be3f18a 100644
+--- a/libgcompat/pwd.c
++++ b/libgcompat/pwd.c
+@@ -8,8 +8,8 @@
+ #include <shadow.h>  /* fgetspent, struct spwd */
+ #include <stddef.h>  /* NULL, size_t */
+ #include <stdio.h>   /* FILE, fseeko, ftello */
+-#include <stdlib.h>  /* free, malloc */
+-#include <string.h>  /* memcpy, stpcpy, strlcpy, strlen */
++#include <stdlib.h>  /* free, malloc, strtol */
++#include <string.h>  /* memcpy, stpcpy, strcspn, strdup, strlcpy, strsep */
+ 
+ static pthread_mutex_t pwent_mutex = PTHREAD_MUTEX_INITIALIZER;
+ 
+@@ -172,30 +172,65 @@ void endpwent(void)
+ 	rewind_pwent("endpwent");
+ }
+ 
++/**
++ * Take the next field of a line, or NULL if there is none.
++ */
++static char *next_field(char **line)
++{
++	return *line == NULL ? NULL : strsep(line, ":");
++}
++
++/**
++ * Take a number from a line.  An empty one is -1.
++ */
++static int next_number(char **line, long *number)
++{
++	char *field = next_field(line), *end;
++
++	if (field == NULL) {
++		return -1;
++	}
++	if (*field == '\0') {
++		*number = -1;
++		return 0;
++	}
++	*number = strtol(field, &end, 10);
++
++	return *end == '\0' ? 0 : -1;
++}
++
+ /**
+  * Parse a line of the shadow file.
++ *
++ * This does not use fgetspent(), whose result is in memory of its own that the
++ * next call changes.
+  */
+ struct spwd *sgetspent(const char *line)
+ {
+ 	static struct spwd sp;
+ 	static char *buf;
+-	struct spwd *entry = NULL;
+-	FILE *stream;
++	char *s, *copy = strdup(line);
++	long flag;
+ 
+-	free(buf);
+-	/* fgetspent() takes the last character for the end of the line */
+-	if (asprintf(&buf, "%s\n", line) < 0) {
+-		buf = NULL;
++	if (copy == NULL) {
+ 		return NULL;
+ 	}
+-	stream = fmemopen(buf, strlen(buf), "r");
+-	if (stream != NULL) {
+-		entry = fgetspent(stream);
+-		fclose(stream);
+-	}
+-	if (entry != NULL) {
+-		sp = *entry;
++	free(buf);
++	buf = s = copy;
++	s[strcspn(s, "\n")] = '\0';
++	if ((sp.sp_namp = next_field(&s)) == NULL ||
++	    (sp.sp_pwdp = next_field(&s)) == NULL ||
++	    next_number(&s, &sp.sp_lstchg) != 0 ||
++	    next_number(&s, &sp.sp_min) != 0 ||
++	    next_number(&s, &sp.sp_max) != 0 ||
++	    next_number(&s, &sp.sp_warn) != 0 ||
++	    next_number(&s, &sp.sp_inact) != 0 ||
++	    next_number(&s, &sp.sp_expire) != 0 ||
++	    next_number(&s, &flag) != 0 || s != NULL) {
++		errno = EINVAL;
++		return NULL;
+ 	}
++	sp.sp_flag = flag;
+ 
+-	return entry != NULL ? &sp : NULL;
++	return &sp;
+ }
+diff --git a/libgcompat/readlink.c b/libgcompat/readlink.c
+index 7ea7e1e..9c87647 100644
+--- a/libgcompat/readlink.c
++++ b/libgcompat/readlink.c
+@@ -86,10 +86,10 @@ ssize_t readlink(const char *path, char *buf, size_t len)
+ 					memset(exe, 0, sizeof(exe));
+ 					arglen = real_readlink(link, exe,
+ 					                       sizeof(exe) - 1);
++					close(fd);
+ 					if (arglen < 1) {
+ 						goto fail;
+ 					}
+-					close(fd);
+ 				}
+ 			}
+ 		}
+diff --git a/libgcompat/regex.c b/libgcompat/regex.c
+new file mode 100644
+index 0000000..68fb367
+--- /dev/null
++++ b/libgcompat/regex.c
+@@ -0,0 +1,130 @@
++#include <regex.h>  /* regcomp, regexec */
++#include <stdbool.h> /* bool */
++#include <stdlib.h> /* free, malloc */
++#include <string.h> /* memchr, memcpy, strchr */
++
++/* the default, which is the syntax of Emacs */
++unsigned long re_syntax_options;
++
++/**
++ * Find the end of a set of characters, or 0 if there is none.
++ */
++static size_t set_end(const char *pattern, size_t length, size_t i)
++{
++	++i;
++	if (i < length && pattern[i] == '^') {
++		++i;
++	}
++	/* a bracket at the start is a member of the set */
++	if (i < length && pattern[i] == ']') {
++		++i;
++	}
++	for (; i < length && pattern[i] != ']'; ++i) {
++		/* a class in musl, but not in this syntax */
++		if (pattern[i] == '[' && i + 1 < length &&
++		    strchr(":.=", pattern[i + 1]) != NULL) {
++			return 0;
++		}
++	}
++
++	return i < length ? i : 0;
++}
++
++/**
++ * Compile a pattern for re_match().
++ *
++ * Only the default syntax is supported.  It is that of regcomp() with
++ * extensions, except that + and ? are operators without a backslash.
++ *
++ * The structure of glibc has the size of regex_t in musl, and regfree() has to
++ * work on it, so it is used as that.
++ */
++const char *re_compile_pattern(const char *pattern, size_t length,
++                               regex_t *compiled)
++{
++	char *basic;
++	size_t n = 0;
++	bool first = true; /* nothing yet that an operator can apply to */
++	int result;
++
++	if (re_syntax_options != 0 || memchr(pattern, '\0', length) != NULL) {
++		return "Invalid regular expression";
++	}
++	if (length >= (size_t) -1 / 2 ||
++	    (basic = malloc(length * 2 + 1)) == NULL) {
++		return "Memory exhausted";
++	}
++	for (size_t i = 0; i < length; ++i) {
++		char c = pattern[i];
++
++		if (c == '\\' && i + 1 < length) {
++			c = pattern[++i];
++			/* these are not operators in this syntax */
++			if (strchr("+?{}", c) == NULL) {
++				basic[n++] = '\\';
++			}
++			first = c == '(' || c == '|';
++		} else if (c == '[') {
++			size_t end = set_end(pattern, length, i);
++
++			if (end == 0) {
++				free(basic);
++				return "Invalid regular expression";
++			}
++			memcpy(basic + n, pattern + i, end - i);
++			n += end - i;
++			i = end;
++			c = ']';
++			first = false;
++		} else if (c == '+' || c == '?') {
++			if (!first) {
++				basic[n++] = '\\';
++			}
++			first = false;
++		} else if (c != '^') {
++			first = false;
++		}
++		basic[n++] = c;
++	}
++	basic[n] = '\0';
++	result = regcomp(compiled, basic, 0);
++	free(basic);
++	if (result == REG_ESPACE) {
++		return "Memory exhausted";
++	}
++
++	return result == 0 ? NULL : "Invalid regular expression";
++}
++
++/**
++ * Match a pattern at the given place in a string.
++ *
++ * Returns the length of the match, -1 if there is none, and -2 for an error.
++ * The registers are not supported.
++ */
++int re_match(regex_t *compiled, const char *string, int length, int start,
++             void *registers)
++{
++	regmatch_t match;
++	char *copy;
++	int result;
++
++	if (start < 0 || start > length) {
++		return -1;
++	}
++	length -= start;
++	if (registers != NULL || memchr(string + start, '\0', length) != NULL ||
++	    (copy = malloc((size_t) length + 1)) == NULL) {
++		return -2;
++	}
++	memcpy(copy, string + start, length);
++	copy[length] = '\0';
++	/* the leftmost match is the one at the start, if there is one there */
++	result = regexec(compiled, copy, 1, &match, start > 0 ? REG_NOTBOL : 0);
++	free(copy);
++	if (result != 0) {
++		return result == REG_NOMATCH ? -1 : -2;
++	}
++
++	return match.rm_so == 0 ? match.rm_eo : -1;
++}
+diff --git a/libgcompat/time.c b/libgcompat/time.c
+index a058edb..dbf865e 100644
+--- a/libgcompat/time.c
++++ b/libgcompat/time.c
+@@ -5,3 +5,13 @@ size_t __strftime_l(char *restrict s, size_t n, const char *restrict f,
+ {
+ 	return strftime_l(s, n, f, tm, loc);
+ }
++
++/**
++ * Convert local time to seconds.
++ *
++ * Another name for mktime().
++ */
++time_t timelocal(struct tm *tm)
++{
++	return mktime(tm);
++}
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index 3f79c03..0c6b631 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -13,7 +13,8 @@
+ #include <sys/stat.h>    /* fstat, S_IFMT */
+ #include <sys/syscall.h> /* SYS_close_range */
+ 
+-#include "alias.h" /* alias */
++#include "alias.h"    /* alias */
++#include "internal.h" /* GCOMPAT__panic, NEEDS_MODE */
+ 
+ /**
+  * Get configurable variables, with buffer overflow checking.
+@@ -102,7 +103,7 @@ pid_t __getpgid(pid_t pid)
+ 
+ int __open_2(const char *path, int oflag)
+ {
+-	assert(!(oflag & O_CREAT));
++	GCOMPAT__assert_with_reason(!NEEDS_MODE(oflag), "open without a mode\n");
+ 
+ 	return open(path, oflag);
+ }
+@@ -364,10 +365,8 @@ void closefrom(int first)
+ 	/* Linux before 5.9 */
+ 	dir = opendir("/proc/self/fd");
+ 	if (dir == NULL) {
+-		for (int fd = sysconf(_SC_OPEN_MAX) - 1; fd >= first; --fd) {
+-			close(fd);
+-		}
+-		return;
++		/* rather than leave some open for a program started next */
++		GCOMPAT__panic("closefrom: cannot read /proc/self/fd\n");
+ 	}
+ 	while ((entry = readdir(dir)) != NULL) {
+ 		int fd = atoi(entry->d_name);
+diff --git a/libgcompat/utmp.c b/libgcompat/utmp.c
+index fa1f702..d5e5676 100644
+--- a/libgcompat/utmp.c
++++ b/libgcompat/utmp.c
+@@ -1,5 +1,7 @@
+ #include <stddef.h> /* NULL */
++#include <string.h> /* memcpy */
+ #include <utmp.h>   /* struct utmp */
++#include <utmpx.h>  /* struct utmpx */
+ 
+ /**
+  * Get user accounting database entries.
+@@ -28,3 +30,19 @@ int logout(const char *line)
+ void logwtmp(const char *line, const char *name, const char *host)
+ {
+ }
++
++/* the size in glibc, with which the caller made room; musl's is larger */
++#define UTMP_SIZE 384
++
++/**
++ * Copy an entry to the other type, which has the same members.
++ */
++void getutmpx(const struct utmp *from, struct utmpx *to)
++{
++	memcpy(to, from, UTMP_SIZE);
++}
++
++void getutmp(const struct utmpx *from, struct utmp *to)
++{
++	memcpy(to, from, UTMP_SIZE);
++}
+-- 
+2.54.0 (Apple Git-157)
+

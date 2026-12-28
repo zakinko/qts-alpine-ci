@@ -1,0 +1,70 @@
+From fe220b32fde8285ec8fe8f8ca61a7490bef19b78 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 04:03:41 +0900
+Subject: [PATCH 28/30] ftw: do not skip directories that are deeper than the
+ limit
+
+musl looks into no more levels than the number of files that the caller
+allows, and returns 0 as if it had seen all of them.  In glibc the number
+only limits the open files.  A program that checks or removes a tree
+missed what was below that level.
+---
+ libgcompat/ftw.c | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/libgcompat/ftw.c b/libgcompat/ftw.c
+index 9b1ddcd..4bbf01b 100644
+--- a/libgcompat/ftw.c
++++ b/libgcompat/ftw.c
+@@ -1,6 +1,7 @@
+ #include <dlfcn.h>  /* dlsym, RTLD_NEXT */
+ #include <errno.h>  /* EINVAL, errno */
+ #include <ftw.h>    /* struct FTW, FTW_* */
++#include <limits.h> /* INT_MAX */
+ #include <stddef.h> /* NULL */
+ 
+ #include "alias.h" /* alias */
+@@ -32,8 +33,7 @@ static int call_ftw(const char *path, const struct stat *st, int type,
+ 	return ftw_caller(path, st, (type == FTW_SLN ? FTW_NS : type) - FTW_F);
+ }
+ 
+-static int walk(const char *path, nftw_function function, int fd_limit,
+-                int flags)
++static int walk(const char *path, nftw_function function, int flags)
+ {
+ 	int (*real)(const char *, nftw_function, int, int) =
+ 	    (int (*)(const char *, nftw_function, int, int))
+@@ -44,7 +44,11 @@ static int walk(const char *path, nftw_function function, int fd_limit,
+ 		return -1;
+ 	}
+ 
+-	return real(path, function, fd_limit, flags);
++	/*
++	 * musl does not look into directories that are deeper than the limit,
++	 * and returns 0.  Without a limit, it fails if it runs out of files.
++	 */
++	return real(path, function, INT_MAX, flags);
+ }
+ 
+ /**
+@@ -56,7 +60,7 @@ int nftw(const char *path, nftw_function function, int fd_limit, int flags)
+ 	int ret;
+ 
+ 	nftw_caller = function;
+-	ret = walk(path, call_nftw, fd_limit, flags);
++	ret = walk(path, call_nftw, flags);
+ 	nftw_caller = outer;
+ 
+ 	return ret;
+@@ -70,7 +74,7 @@ int ftw(const char *path, ftw_function function, int fd_limit)
+ 	int ret;
+ 
+ 	ftw_caller = function;
+-	ret = walk(path, call_ftw, fd_limit, 0);
++	ret = walk(path, call_ftw, 0);
+ 	ftw_caller = outer;
+ 
+ 	return ret;
+-- 
+2.54.0 (Apple Git-157)
+

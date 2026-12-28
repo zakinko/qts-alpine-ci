@@ -1,0 +1,134 @@
+From 923e0c9a91843dad1f50da60c3e34a5601ed5ca8 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sun, 27 Dec 2026 04:03:41 +0900
+Subject: [PATCH 30/30] Fix small findings of the review
+
+Look up sysconf() only once, because it can be called in a signal handler.
+Compare before subtracting the times in sem_clockwait().  Ignore the
+variables for debugging in set-user-ID programs.
+---
+ libgcompat/dlfcn.c   |  8 ++++----
+ libgcompat/pthread.c | 17 +++++++++--------
+ libgcompat/unistd.c  |  5 ++---
+ libgcompat/version.c |  5 +++--
+ 4 files changed, 18 insertions(+), 17 deletions(-)
+
+diff --git a/libgcompat/dlfcn.c b/libgcompat/dlfcn.c
+index a6a3039..78a1440 100644
+--- a/libgcompat/dlfcn.c
++++ b/libgcompat/dlfcn.c
+@@ -4,12 +4,12 @@
+ #include <stddef.h> /* NULL */
+ #include <stdint.h> /* uintptr_t */
+ #include <stdio.h>  /* fprintf */
+-#include <stdlib.h> /* getenv */
++#include <stdlib.h> /* secure_getenv */
+ #include <string.h> /* memset */
+ 
+ void *dlmopen(long lmid, const char *pathname, int mode)
+ {
+-	if (getenv("GLIBC_FAKE_DEBUG") != NULL) {
++	if (secure_getenv("GLIBC_FAKE_DEBUG") != NULL) {
+ 		fprintf(stderr,
+ 		        "loading library %s was requested in namespace %ld",
+ 		        pathname, lmid);
+@@ -20,7 +20,7 @@ void *dlmopen(long lmid, const char *pathname, int mode)
+ 
+ void *dlvsym(void *handle, char *symbol, char *version)
+ {
+-	if (getenv("GLIBC_FAKE_DEBUG") != NULL) {
++	if (secure_getenv("GLIBC_FAKE_DEBUG") != NULL) {
+ 		fprintf(stderr, "symbol %s with version %s is being redirected",
+ 		        symbol, version);
+ 	}
+@@ -30,7 +30,7 @@ void *dlvsym(void *handle, char *symbol, char *version)
+ 
+ int dladdr1(const void *addr, Dl_info *info, void **extra_info, int flags)
+ {
+-	if (getenv("GLIBC_FAKE_DEBUG") != NULL) {
++	if (secure_getenv("GLIBC_FAKE_DEBUG") != NULL) {
+ 		fprintf(stderr, "request info of %p with flags %d", addr,
+ 		        flags);
+ 	}
+diff --git a/libgcompat/pthread.c b/libgcompat/pthread.c
+index a3347fe..f251e51 100644
+--- a/libgcompat/pthread.c
++++ b/libgcompat/pthread.c
+@@ -146,14 +146,9 @@ int sem_clockwait(sem_t *sem, clockid_t clock, const struct timespec *abstime)
+ 
+ 		clock_gettime(clock, &now);
+ 		clock_gettime(CLOCK_REALTIME, &until);
+-		sec = abstime->tv_sec - now.tv_sec;
+-		nsec = abstime->tv_nsec - now.tv_nsec;
+-		if (nsec < 0) {
+-			nsec += 1000000000L;
+-			--sec;
+-		}
+-		if (abstime->tv_sec < now.tv_sec || sec < 0 ||
+-		    (sec == 0 && nsec == 0)) {
++		if (abstime->tv_sec < now.tv_sec ||
++		    (abstime->tv_sec == now.tv_sec &&
++		     abstime->tv_nsec <= now.tv_nsec)) {
+ 			if (sem_trywait(sem) == 0) {
+ 				return 0;
+ 			}
+@@ -162,6 +157,12 @@ int sem_clockwait(sem_t *sem, clockid_t clock, const struct timespec *abstime)
+ 			}
+ 			return -1;
+ 		}
++		sec = abstime->tv_sec - now.tv_sec;
++		nsec = abstime->tv_nsec - now.tv_nsec;
++		if (nsec < 0) {
++			nsec += 1000000000L;
++			--sec;
++		}
+ 		if (sec > 0) {
+ 			++until.tv_sec;
+ 		} else if ((until.tv_nsec += nsec) >= 1000000000L) {
+diff --git a/libgcompat/unistd.c b/libgcompat/unistd.c
+index c770669..bbd1faa 100644
+--- a/libgcompat/unistd.c
++++ b/libgcompat/unistd.c
+@@ -164,7 +164,7 @@ ssize_t __readlink_chk(const char *path, char *buf, size_t len, size_t buflen)
+  */
+ long sysconf(int name)
+ {
+-	long (*real)(int) = (long (*)(int)) dlsym(RTLD_NEXT, "sysconf");
++	static long (*real)(int);
+ 
+ 	switch (name) {
+ 	case _SC_GETGR_R_SIZE_MAX:
+@@ -182,8 +182,7 @@ long sysconf(int name)
+ 		return 0;
+ 	}
+ 	if (real == NULL) {
+-		errno = EINVAL;
+-		return -1;
++		real = (long (*)(int)) dlsym(RTLD_NEXT, "sysconf");
+ 	}
+ 
+ 	return real(name);
+diff --git a/libgcompat/version.c b/libgcompat/version.c
+index 1b7687c..7b16a45 100644
+--- a/libgcompat/version.c
++++ b/libgcompat/version.c
+@@ -1,5 +1,6 @@
++#define _GNU_SOURCE /* secure_getenv */
+ #include <stddef.h> /* NULL */
+-#include <stdlib.h> /* getenv */
++#include <stdlib.h> /* secure_getenv */
+ 
+ /**
+  * Get glibc release.
+@@ -18,7 +19,7 @@ const char *gnu_get_libc_release(void)
+  */
+ const char *gnu_get_libc_version(void)
+ {
+-	char *ver = getenv("GLIBC_FAKE_VERSION");
++	char *ver = secure_getenv("GLIBC_FAKE_VERSION");
+ 
+ 	if (ver == NULL) {
+ 		ver = "2.8";
+-- 
+2.54.0 (Apple Git-157)
+

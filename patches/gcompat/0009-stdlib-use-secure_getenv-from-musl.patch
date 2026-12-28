@@ -1,0 +1,58 @@
+From 2b3d8ff0d01dc162d68ff1d17c9541b12762c494 Mon Sep 17 00:00:00 2001
+From: Showta Ishizaki <zakinko@snowrabbit.org>
+Date: Sat, 26 Dec 2026 23:07:46 +0900
+Subject: [PATCH 09/22] stdlib: use secure_getenv from musl
+
+Ours compared the user IDs at the time of the call.  A set-user-ID program
+that has dropped its privileges for a while then got the variables of the
+user who ran it, which glibc and musl hide for as long as it runs.
+---
+ libgcompat/stdlib.c | 26 ++++++++++----------------
+ 1 file changed, 10 insertions(+), 16 deletions(-)
+
+diff --git a/libgcompat/stdlib.c b/libgcompat/stdlib.c
+index 2a0d32c..19a2f7a 100644
+--- a/libgcompat/stdlib.c
++++ b/libgcompat/stdlib.c
+@@ -1,14 +1,13 @@
+-#include <assert.h>     /* assert */
+-#include <errno.h>      /* errno, EINTR */
+-#include <limits.h>     /* PATH_MAX */
+-#include <locale.h>     /* locale_t */
+-#include <stddef.h>     /* NULL, size_t */
+-#include <stdint.h>     /* uint32_t */
+-#include <stdlib.h>     /* abort, getenv, realpath, strto* */
++#define _GNU_SOURCE      /* secure_getenv */
++#include <assert.h>      /* assert */
++#include <errno.h>       /* errno, EINTR */
++#include <limits.h>      /* PATH_MAX */
++#include <locale.h>      /* locale_t */
++#include <stddef.h>      /* NULL, size_t */
++#include <stdint.h>      /* uint32_t */
++#include <stdlib.h>      /* abort, realpath, secure_getenv, strto* */
+ #include <sys/syscall.h> /* SYS_getrandom */
+-#include <unistd.h>     /* get*id, syscall */
+-
+-#include "alias.h"
++#include <unistd.h>      /* syscall */
+ 
+ /**
+  * Resolve a pathname, with buffer overflow checking.
+@@ -36,13 +35,8 @@ char *canonicalize_file_name(const char *path) {
+  */
+ char *__secure_getenv(const char *name)
+ {
+-	if (geteuid() != getuid() || getegid() != getgid()) {
+-		return NULL;
+-	}
+-
+-	return getenv(name);
++	return secure_getenv(name);
+ }
+-weak_alias(__secure_getenv, secure_getenv);
+ 
+ /**
+  * Underlying function for strtod.
+-- 
+2.54.0 (Apple Git-157)
+

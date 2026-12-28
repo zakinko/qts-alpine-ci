@@ -1,0 +1,110 @@
+#!/bin/sh
+#
+# Called by pam_exec from /etc/pam.d/samba when an SMB user has been
+# authenticated.  The smbd of QNAP asked appriv and user_expiry itself; the
+# samba of Alpine does not know them.
+#
+# $1: appriv     may the user use SMB at all (application privilege)
+#     account    has the account expired
+#     password   has the password expired
+#     home       the user is let in: give him the default quota and a home
+#
+# Exit 0 lets the user in.  Anything else, a program that is missing, fails
+# or does not answer included, keeps the user out.  PAM does not look at the
+# result of home.
+#
+# PAM_USER is the unix name smbd has mapped the login to.  It can still be a
+# string from outside, so it is only ever used quoted and after a --.
+
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+exec </dev/null >/dev/null 2>&1
+
+TIME_LIMIT=4		# seconds for one call of this script, there are four
+HOME_LIMIT=60		# seconds until a create_home that hangs is killed
+GUEST_UID=65534
+
+# Sets uid, which is a number and nothing else afterwards.
+get_uid()
+{
+	uid=`id -u -- "$PAM_USER"` || exit 1
+	case "$uid" in
+	''|*[!0-9]*)
+		exit 1
+		;;
+	esac
+}
+
+check()
+{
+	get_uid
+
+	case "$1" in
+	appriv)
+		/sbin/appriv -C -u "$uid" -S1 || exit 1
+		;;
+	account)
+		/sbin/user_expiry -C -A -u "$uid" || exit 1
+		;;
+	password)
+		/sbin/user_expiry -C -P -u "$uid" || exit 1
+		;;
+	*)
+		exit 1
+		;;
+	esac
+	exit 0
+}
+
+# The quota with -q and the home folder with -u.  The smbd of QNAP makes the
+# folder when the share "home" is opened, with "create_home -u %q"; samba has no
+# %q, the uid, and no way to make the folder at that point.
+create_home()
+{
+	get_uid
+	/sbin/create_home -q "$uid"
+	[ -e /var/qfunc/home.enable ] || return
+	[ "$uid" -ne $GUEST_UID ] || return
+	/sbin/create_home -u "$uid"
+}
+
+# create_home runs on without us when it takes longer than smbd should wait.
+make_home()
+{
+	create_home &
+	pid=$!
+	(
+		i=0
+		while kill -0 $pid; do
+			[ $i -lt $HOME_LIMIT ] || { kill -KILL -- -$pid; exit; }
+			sleep 1
+			i=$((i + 1))
+		done
+	) &
+	guard=$!
+	trap 'exit 0' USR1
+	( sleep $TIME_LIMIT; kill -USR1 $$ ) &
+	timer=$!
+	wait $pid
+	kill -KILL -- -$guard -$timer
+}
+
+[ $# -eq 1 ] || exit 1
+[ -n "$PAM_USER" ] || exit 1
+
+# The tree has no timeout(1).  With -m each job is a process group of its own,
+# so that what the programs have started goes with them.
+set -m
+if [ "$1" = home ]; then
+	make_home
+	exit 0
+fi
+( check "$1" ) &
+pid=$!
+( sleep $TIME_LIMIT; kill -KILL -- -$pid ) &
+guard=$!
+wait $pid
+ret=$?
+kill -KILL -- -$guard -$pid
+[ $ret -eq 0 ] || exit 1
+exit 0
