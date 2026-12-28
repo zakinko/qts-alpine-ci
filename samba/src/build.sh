@@ -144,7 +144,7 @@ streams_depot()
 	chmod 755 "$out/samba/lib/vfs/streams_depot.so"
 }
 
-mkdir -p "$w"
+mkdir -p "$w" "$out/samba/lib"
 for part; do
 	case $part in
 	packages | trashat | nscd | streams_depot)	$part;;
