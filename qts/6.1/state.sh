@@ -52,6 +52,15 @@ for f in bootup default ifd err; do
 	    grep -vE '([0-9]{1,3}\.){3}[0-9]' | sed 's/^[0-9]* //' |
 	    cut -c 1-170 | uniq | tail -n 25
 done
+echo "== the network as it is configured"
+grep '^\[' /etc/config/nm.conf | tr '\n' ' '
+sed -n '/^\[interface0\]/,/^\[/p' /etc/config/nm.conf |
+    grep -E '^(ifname|ifmode|ip4_enable|ip4_type|vswitch_name|is_heartbeat|dedicate|ip|speed|device|subnet_mask) ' | tr '\n' ' '
+echo
+grep -E 'Do command|dhcl|[Ss]kip|link_up|link_down|eth0|down' /var/log/network/bootup.log |
+    cut -c 12-24,28- | grep -viE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|serial|hwsn|uuid|secret' |
+    grep -v 'get_sname_by\|lock_ex' | sed 's/ [0-9]* DEBUG//' |
+    cut -c 1-190 | tail -n 70
 ls -l /usr/sbin/dhclient /sbin/dhclient-script /usr/local/bin/nacli 2>&1 |
     awk '{ print $1, $5, $NF }'
 cat /sys/class/net/eth0/operstate

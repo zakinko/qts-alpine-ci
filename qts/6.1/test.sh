@@ -178,6 +178,16 @@ booted()
 	grep -aq 'boot finished' "$vm/console.log"
 }
 
+# QTS asks for no address by itself in the first start here.  Until it is known
+# why, say what it did and ask for it.
+first_page()
+{
+	if ! (until_ok 1000 "the page of the setup" answers); then
+		say "going on, with an address from state.sh"
+		until_ok 120 "the page of the setup" answers
+	fi
+}
+
 sudo apt-get update -q > /dev/null
 sudo apt-get install -qy --no-install-recommends ovmf qemu-system-x86 \
     smbclient > /dev/null
@@ -188,7 +198,7 @@ truncate -s 200G "$vm/d1.img" "$vm/d2.img"
 trap 'kill "$(cat "$vm/pid")" 2> /dev/null || :' EXIT
 
 boot
-until_ok 1000 "the page of the setup" answers
+first_page
 setup
 until_ok 3000 "the setup is finished" finished
 services
