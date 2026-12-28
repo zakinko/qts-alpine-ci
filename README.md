@@ -19,9 +19,14 @@ Actions, "test", "Run workflow", and a model:
 | `ts459` | opens the official firmware |
 | `ts439` | opens the official firmware |
 
+"libraries" needs no file of QNAP. It builds musl, gcompat and the other programs,
+runs `tests` with them and with the glibc of Debian, and compares the two.
+
 ## Files
 
 	build, compat, patches, samba, wrappers    how the image is made
+	tests            programs for musl and gcompat
+	ci/libc          runs them
 	ci/MODEL         for each model:
 	    firmware     names, sha256 and addresses of the official files
 	    programs.sh  what is built from source; it is kept in a cache

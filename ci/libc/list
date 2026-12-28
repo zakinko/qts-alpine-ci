@@ -1,0 +1,13 @@
+# programs that print the same with glibc and with gcompat, and their libraries
+gcompat/er2.c
+gcompat/execscript.c
+gcompat/gl.c
+gcompat/resinit.c -lresolv
+gcompat/sig.c
+gcompat/t23.c
+gcompat/t34.c
+security/m1.c -lpthread
+security/n1.c -lpthread
+security/nc.c
+security/pn.c
+security/so.c
