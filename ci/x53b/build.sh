@@ -61,7 +61,9 @@ initrd()
 apk upgrade -q
 apk add -q bash binutils build-base cpio curl dosfstools e2fsprogs e2fsprogs-extra \
     linux-headers libucontext mtools musl-obstack openssl patch patchelf python3 \
-    sgdisk tar util-linux xz
+    sgdisk tar util-linux wget xz
+# a server that is busy is asked again; the wget of busybox does not do that
+printf 'tries = 6\nwaitretry = 20\nretry_on_http_error = 429,500,502,503,504\n' >> /etc/wgetrc
 umask 022
 # samba/install.sh takes what programs.sh has built from its own directory
 cp -r /src $W/src
