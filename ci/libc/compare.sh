@@ -27,7 +27,7 @@ while read -r name options; do
 	}
 	cp "$glibc$dir/$p" "$root$dir/$p"
 	for r in "$glibc" "$root"; do
-		chroot "$r" /bin/sh -c "cd $dir/x && LC_ALL=C timeout 120 ../$p
+		chroot "$r" /bin/sh -c "cd $dir/x && LC_ALL=C timeout -k 10 120 ../$p
 			echo status \$?" < /dev/null > "$r.out" 2>&1
 	done
 	known=
@@ -37,7 +37,10 @@ while read -r name options; do
 		sed -f "$here/known/$p.sed" "$root.raw" > "$root.out"
 		! cmp -s "$root.raw" "$root.out" || known=", known/$p.sed has no use"
 	fi
-	if diff "$glibc.out" "$root.out" > "$root.diff"; then
+	if grep -qE '^status (124|137)$' "$glibc.out" "$root.out"; then
+		echo "$name: not done in 120 s"
+		ret=1
+	elif diff "$glibc.out" "$root.out" > "$root.diff"; then
 		echo "$name: the same, $(wc -l < "$root.out") lines$known"
 	else
 		echo "$name: differs, < glibc, > gcompat"
