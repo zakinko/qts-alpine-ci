@@ -81,3 +81,33 @@ def ldap(init):
     change(os.path.join(init, "ldap.sh"), [
         (1, r"^\t\t\t_nsswitch_sh append_ldap\n",
          lambda m: m.group(0) + "\t\t\t_nsswitch_sh restart_nscd\n")])
+
+
+# samba-dcerpcd of Samba 4.16 and later is no child of smbd, and stays after
+# "smb.sh stop".  smb.sh removes all sockets of msg.sock: a samba-dcerpcd that
+# lives on hands its clients to its workers through a socket that is gone, and
+# the list of the shares hangs until the client gives up.
+RPCD = r"""# Whoever removes the sockets of msg.sock must stop those who listen there.
+_stop_rpcd()
+{
+	RPCD_PIDS="`/bin/pidof samba-dcerpcd rpcd_classic rpcd_epmapper rpcd_fsrvp rpcd_lsad rpcd_mdssvc rpcd_spoolss rpcd_winreg`"
+	[ "x${RPCD_PIDS}" != "x" ] || return 0
+	/bin/kill -TERM ${RPCD_PIDS} >/dev/null 2>&1
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		/bin/pidof samba-dcerpcd >/dev/null || return 0
+		/bin/usleep 200000
+	done
+	/bin/kill -KILL ${RPCD_PIDS} >/dev/null 2>&1
+}
+
+"""
+
+
+def smb(script):
+    """samba4.sh, which takes the place of smb.sh when Samba is unpacked."""
+    change(script, [
+        (1, r"^# Init messaging msg\.lock[^\n]*\n_init_messaging_tmpfs\(\)\n\{\n",
+         lambda m: RPCD + m.group(0) + "\t_stop_rpcd\n"),
+        (1, r"^_umount_messaging_tmpfs\(\)\n\{\n",
+         lambda m: m.group(0) + "\t_stop_rpcd\n"),
+    ])
