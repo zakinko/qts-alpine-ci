@@ -32,7 +32,8 @@ jobs:
     # needs nothing of QNAP but, once a week, the list of its firmware
     name: ${{ inputs.model }}, what is built from source
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Samba, for an ARM, with clang
+    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || 15 }}
     outputs:
       firmware: ${{ steps.firmware.outputs.list }}
       key: ${{ steps.key.outputs.key }}
@@ -115,7 +116,8 @@ jobs:
     needs: programs
     if: needs.programs.outputs.passed != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # an ARM with one CPU and no KVM boots for an hour, and that three times
+    timeout-minutes: ${{ inputs.model == 'ts431k' && 350 || 120 }}
     steps:
       - *common
       - *models

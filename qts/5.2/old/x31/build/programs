@@ -1,0 +1,70 @@
+# programs: which programs of QTS 5.2.12 (TS-x31K, TS-x31P) become the ones of
+# Alpine.
+#
+#	ram	in the initramfs, for what runs before the disk is there
+#	disk	in rootfs_ext, which mountall puts at /usr and /home
+#
+#	where	program of Alpine	paths in QTS
+#
+# How QTS calls each of them was read with tools/callers.py in 5.2.12 itself.
+# What is not here stays, see ../NOTES.md.
+ram	bin/bash	/bin/sh
+ram	bin/tar	/bin/tar
+ram	bin/coreutils	/bin/cat /bin/cp /bin/date /bin/mknod /bin/sha256sum
+ram	usr/bin/setsid	/bin/setsid
+ram	usr/bin/bzip2	/bin/bzip2 /bin/bzcat
+ram	applet	/bin/awk /bin/base64 /bin/chgrp /bin/chmod /bin/chown /bin/cut
+ram	applet	/bin/dmesg /bin/echo /bin/egrep /bin/false /bin/fgrep /bin/grep
+ram	applet	/bin/gunzip /bin/gzip /bin/kill /bin/ln /bin/ls /bin/md5sum
+ram	applet	/bin/mkdir /bin/mktemp /bin/more /bin/mv /bin/pwd /bin/renice
+ram	applet	/bin/rm /bin/rmdir /bin/sed /bin/seq /bin/sha1sum /bin/sleep
+ram	applet	/bin/sync /bin/touch /bin/tr /bin/true /bin/tty /bin/uname
+ram	applet	/bin/uniq /bin/usleep /bin/zcat
+disk	bin/coreutils	/usr/bin/cp /usr/bin/du /usr/bin/id /usr/bin/split
+disk	applet	/usr/bin/basename /usr/bin/bunzip2 /usr/bin/bzcat /usr/bin/clear
+disk	applet	/usr/bin/cmp /usr/bin/cut /usr/bin/dirname /usr/bin/env
+disk	applet	/usr/bin/expr /usr/bin/find /usr/bin/head /usr/bin/hexdump
+disk	applet	/usr/bin/install /usr/bin/readlink /usr/bin/reset /usr/bin/sort
+disk	applet	/usr/bin/stat /usr/bin/strings /usr/bin/tail /usr/bin/tee
+disk	applet	/usr/bin/test /usr/bin/time /usr/bin/tty /usr/bin/wc
+disk	applet	/usr/bin/which /usr/bin/whoami /usr/bin/xargs /usr/bin/yes
+disk	usr/bin/getfacl	/usr/bin/getfacl
+disk	usr/bin/setfacl	/usr/bin/setfacl
+disk	usr/bin/getfattr	/usr/bin/getfattr
+disk	usr/bin/setfattr	/usr/bin/setfattr
+disk	usr/bin/lsof	/usr/sbin/lsof
+disk	usr/bin/screen	/usr/sbin/screen
+disk	usr/bin/inotifywait	/usr/sbin/inotifywait
+disk	usr/bin/zip	/usr/local/sbin/zip
+disk	usr/bin/unzip	/usr/local/sbin/unzip
+disk	usr/bin/lsusb	/usr/sbin/lsusb
+disk	usr/sbin/ethtool	/usr/sbin/ethtool
+disk	usr/bin/taskset	/usr/sbin/taskset
+disk	bin/iostat	/usr/sbin/iostat
+disk	usr/sbin/parted	/usr/sbin/parted
+disk	usr/sbin/partprobe	/usr/sbin/partprobe
+disk	usr/sbin/partx	/usr/sbin/partx
+disk	sbin/fsck.fat	/usr/sbin/fsck.fat
+disk	sbin/mkfs.fat	/usr/sbin/mkdosfs
+disk	sbin/fatlabel	/usr/sbin/fatlabel
+disk	usr/sbin/fsck.exfat	/usr/sbin/fsck.exfat
+disk	usr/sbin/exfatlabel	/usr/sbin/exfatlabel
+disk	usr/sbin/logrotate	/usr/sbin/logrotate
+disk	usr/sbin/radvd	/usr/sbin/radvd
+disk	usr/bin/jq	/usr/local/sbin/jq
+disk	usr/bin/cjpeg	/usr/local/sbin/cjpeg
+disk	usr/bin/djpeg	/usr/local/sbin/djpeg
+disk	usr/bin/jpegtran	/usr/local/sbin/jpegtran
+disk	usr/sbin/iw	/usr/local/bin/iw
+disk	usr/sbin/iwconfig	/usr/local/bin/iwconfig
+disk	usr/sbin/iwlist	/usr/local/bin/iwlist
+disk	usr/bin/stunnel	/usr/sbin/stunnel
+disk	usr/sbin/rpcbind	/usr/bin/portmap
+disk	usr/sbin/rpc.mountd	/usr/sbin/rpc.mountd
+disk	usr/sbin/rpc.nfsd	/usr/sbin/rpc.nfsd
+disk	usr/sbin/rpc.statd	/usr/sbin/rpc.statd
+disk	usr/sbin/rpc.idmapd	/usr/sbin/rpc.idmapd
+disk	usr/sbin/exportfs	/usr/sbin/exportfs
+disk	usr/sbin/afpd	/usr/local/sbin/afpd
+disk	usr/sbin/cnid_metad	/usr/local/sbin/cnid_metad
+disk	usr/sbin/cnid_dbd	/usr/local/sbin/cnid_dbd

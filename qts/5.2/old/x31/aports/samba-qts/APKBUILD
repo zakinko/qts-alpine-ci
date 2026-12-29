@@ -1,0 +1,7 @@
+# The samba-qts of old/419, with the connection log of QTS 5.2.  Its smbstatus is
+# the one of 4.3.3, and Linux 4.2.8 has what the patch for 3.4 does without.
+. "$top/old/419/aports/samba-qts/APKBUILD"
+source="$(echo "$source" | sed 's/samba-qts-4.3-connlog-size/samba-qts-5.2-connlog/
+	/samba-linux-3.4.patch/d')"
+sha512sums="$(echo "$sha512sums" | grep -v 'samba-linux-3.4\|4.3-connlog-size')
+027f3555930ce8a7361d770448881cd3136fbaec48d3461675028c4703e7eece837e261ef5c655e0fe4d75ca61fceab6d7972f6a502c0394a43ec22755d0a76b  samba-qts-5.2-connlog.patch"

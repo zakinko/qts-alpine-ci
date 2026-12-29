@@ -1,0 +1,40 @@
+Ask user_expiry of QTS whether the account and the password are still good, as
+the sshd of QNAP did.  sys_auth_allowed_user() is the hook that OpenSSH has for
+such a check.
+
+--- a/auth.c
++++ b/auth.c
+@@ -85,6 +85,33 @@
+ static struct sshbuf *auth_debug;
+ 
+ /*
++ * The sshd of QNAP asked user_expiry whether the account and the password are
++ * still good.  0 means yes.  A program that is missing, fails or does not
++ * answer keeps the user out.
++ */
++#define CUSTOM_SYS_AUTH_ALLOWED_USER 1
++
++static int
++sys_auth_allowed_user(struct passwd *pw, struct sshbuf *msg)
++{
++	static const char *const checks[] = { "-A", "-P" };
++	char cmd[128];
++	size_t i;
++
++	for (i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
++		snprintf(cmd, sizeof(cmd), "/alp/bin/busybox timeout -k 1 4 "
++		    "/sbin/user_expiry -C %s -u %lu >/dev/null 2>&1",
++		    checks[i], (unsigned long)pw->pw_uid);
++		if (system(cmd) != 0) {
++			logit("User %.100s not allowed because the account or "
++			    "the password has expired", pw->pw_name);
++			return 0;
++		}
++	}
++	return 1;
++}
++
++/*
+  * Check if the user is allowed to log in via ssh. If user is listed
+  * in DenyUsers or one of user's groups is listed in DenyGroups, false
+  * will be returned. If AllowUsers isn't empty and user isn't listed

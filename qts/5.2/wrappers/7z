@@ -1,0 +1,68 @@
+#!/bin/bash
+#
+# 7z of Alpine with the two switches that QNAP has added to its own.
+#
+#	-PFfile		write how far it is to file, like 12.0%
+#	-rsnl		store all symbolic links as links; here this is -snl
+#
+# The 7z of Alpine takes -PFfile for a password.
+#
+# The 7z of QTS never follows a link that is inside a directory, and -snl is
+# needed for that here.  Without it an archive of a shared folder gets the
+# files that a link in it points to.
+
+real=/lib/alpine/bin/7z
+args=() cmd= file= rest=
+
+for a; do
+	case $rest$a in
+	--)		rest=x; args+=("$a");;
+	-PF*)		file=${a#-PF};;
+	-rsnl)		;;
+	*)		args+=("$a");;
+	esac
+	[ -n "$cmd" ] || [[ $a == -* ]] || cmd=$a
+done
+
+case $cmd in
+a|u)	args=(-snl "${args[@]}");;
+esac
+
+[ -n "$file" ] || exec "$real" "${args[@]}"
+
+# Take the messages out of $text and pass them on.  They are lines; what is
+# not a line is progress.
+messages()
+{
+	while [[ $text == *$'\n'* ]]; do
+		printf '%s\n' "${text%%$'\n'*}" >&2
+		[[ $text == $'\n'* ]] || said=x
+		[[ $text != "Break signaled"* ]] || stopped=x
+		[[ $text != "System ERROR:"* ]] || stopped=x
+		[[ $text != "ERROR: errno="* ]] || stopped=x
+		text=${text#*$'\n'}
+	done
+}
+
+# With -bsp2 the progress goes to stderr, and backspaces remove the old one.
+# They are the last output, unless somebody has killed 7z.  A small archive is
+# done before the first percentage; an archive that cannot be opened also has
+# none, but a message.  When the disk or the quota is full the last number
+# stays, as with the 7z of QTS; bad data or a wrong password do go to 100%.
+progress()
+{
+	local text n= said= stopped= re='^ *([0-9]+)%'
+
+	while IFS= read -r -d $'\b' text; do
+		messages
+		[[ $text =~ $re ]] || continue
+		n=${BASH_REMATCH[1]}
+		printf '%s.0%%' "$n" > "$file"
+	done
+	messages
+	[ -z "$n" ] && [ -n "$said" ] && return
+	[ -n "$stopped$text" ] || printf '100.0%%' > "$file"
+}
+
+# exec, so that the caller sees the process and the status of 7z itself.
+exec "$real" -bsp2 "${args[@]}" 2> >(progress)

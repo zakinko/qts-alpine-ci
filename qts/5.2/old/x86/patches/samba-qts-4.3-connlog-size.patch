@@ -1,0 +1,17 @@
+The message of the connection log is 260 bytes longer in QTS 4.3.3:
+SendConnToLogEngineEx2() of its libuLinux_Util has more to say.
+
+--- a/source3/auth/qts_connlog.c
++++ b/source3/auth/qts_connlog.c
+@@ -37,9 +37,10 @@
+ 	char resource[1025];
+ 	int32_t service;	/* 2620 */
+ 	int32_t action;
++	char unused3[260];
+ };
+ _Static_assert(offsetof(struct qts_log_msg, level) == 1352 &&
+-	       sizeof(struct qts_log_msg) == 2628, "layout of qLogEngined");
++	       sizeof(struct qts_log_msg) == 2888, "layout of qLogEngined");
+ 
+ /*
+  * One line for the connection log of QTS, which also counts the failed logons

@@ -1,0 +1,113 @@
+The connection log of QTS, which the sshd of QNAP wrote: a logon, a logoff, and
+a wrong password.  See samba-qts-connlog.patch.
+
+--- a/auth.c
++++ b/auth.c
+@@ -26,6 +26,8 @@
+ #include "includes.h"
+ 
+ #include <sys/types.h>
++#include <sys/ipc.h>
++#include <sys/msg.h>
+ #include <sys/stat.h>
+ #include <sys/socket.h>
+ #include <sys/wait.h>
+@@ -81,6 +83,57 @@
+ extern struct passwd *privsep_pw;
+ extern struct sshauthopt *auth_opts;
+ 
++/*
++ * The connection log of QTS, which the sshd of QNAP wrote.  QTS shows it in the
++ * management pages, and blocks an address after too many failed logons that it
++ * reads there.  The message goes to the queue of qLogEngined, as
++ * SendConnToLogEngine() of libuLinux_Util sends it.
++ */
++#define QTS_LOG_KEY	1002		/* the message queue of qLogEngined */
++#define QTS_LOG_CONN	2		/* the type of the message */
++#define QTS_LOG_SSH	7		/* the service */
++#ifndef QTS_LOG_TAIL
++#define QTS_LOG_TAIL	0		/* 260 in QTS 4.3.3 */
++#endif
++
++struct qts_log_msg {
++	long mtype;
++	char unused1[1348];
++	int32_t level;			/* 1352 */
++	char unused2[44];
++	char user[65];			/* 1400 */
++	char addr[65];
++	char computer[65];
++	char resource[1025];
++	int32_t service;		/* 2620 */
++	int32_t action;
++	char unused3[QTS_LOG_TAIL];
++};
++
++/*
++ * A queue that is full or not there loses the line: a logon never waits for
++ * the log.
++ */
++void
++qts_connlog(struct ssh *ssh, const char *user, int level, int action)
++{
++	struct qts_log_msg msg;
++	int id;
++
++	if ((id = msgget(QTS_LOG_KEY, 0)) == -1)
++		return;
++	memset(&msg, 0, sizeof(msg));
++	msg.mtype = QTS_LOG_CONN;
++	msg.level = level;
++	msg.service = QTS_LOG_SSH;
++	msg.action = action;
++	strlcpy(msg.user, user, sizeof(msg.user));
++	strlcpy(msg.addr, ssh_remote_ipaddr(ssh), sizeof(msg.addr));
++	strlcpy(msg.computer, "---", sizeof(msg.computer));
++	strlcpy(msg.resource, "---", sizeof(msg.resource));
++	(void)msgsnd(id, &msg, sizeof(msg) - sizeof(msg.mtype), IPC_NOWAIT);
++}
++
+ /* Debugging messages */
+ static struct sshbuf *auth_debug;
+ 
+@@ -331,6 +384,15 @@
+ 
+ 	free(extra);
+ 
++	/* As QNAP: of the failures only those of a password. */
++	if (mm_is_monitor() && !authctxt->postponed && !partial) {
++		if (authenticated)
++			qts_connlog(ssh, authctxt->user, 0, QTS_LOG_LOGIN);
++		else if (strcmp(method, "password") == 0)
++			qts_connlog(ssh, authctxt->user, 1,
++			    QTS_LOG_LOGIN_FAILED);
++	}
++
+ #if defined(CUSTOM_FAILED_LOGIN) || defined(SSH_AUDIT_EVENTS)
+ 	if (authenticated == 0 && !(authctxt->postponed || partial)) {
+ 		/* Log failed login attempt */
+--- a/auth.h
++++ b/auth.h
+@@ -174,6 +174,12 @@
+ void	do_authentication2(struct ssh *);
+ 
+ void	auth_log(struct ssh *, int, int, const char *, const char *);
++
++#define QTS_LOG_LOGIN_FAILED	9
++#define QTS_LOG_LOGIN		10
++#define QTS_LOG_LOGOUT		11
++void	qts_connlog(struct ssh *, const char *, int, int);
++
+ void	auth_maxtries_exceeded(struct ssh *) __attribute__((noreturn));
+ void	userauth_finish(struct ssh *, int, const char *, const char *);
+ int	auth_root_allowed(struct ssh *, const char *);
+--- a/sshd-session.c
++++ b/sshd-session.c
+@@ -1293,6 +1293,7 @@
+ 	    (unsigned long long)obytes, (unsigned long long)ibytes);
+ 
+ 	verbose("Closing connection to %.500s port %d", remote_ip, remote_port);
++	qts_connlog(ssh, authctxt->user, 0, QTS_LOG_LOGOUT);
+ 
+ #ifdef USE_PAM
+ 	if (options.use_pam)

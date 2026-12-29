@@ -1,0 +1,16 @@
+--- a/ldso/dynlink.c
++++ b/ldso/dynlink.c
+@@ -1819,8 +1819,11 @@
+ 
+ 	/* Only trust user/env if kernel says we're not suid/sgid */
+ 	if (!libc.secure) {
+-		env_path = getenv("LD_LIBRARY_PATH");
+-		env_preload = getenv("LD_PRELOAD");
++		/* The scripts and daemons of QTS set LD_LIBRARY_PATH for the
++		 * programs of glibc that they start.  Its directories hold
++		 * libraries with the same names as those of musl. */
++		env_path = getenv("MUSL_LIBRARY_PATH");
++		env_preload = getenv("MUSL_PRELOAD");
+ 	}
+ 
+ 	/* Activate error handler function */

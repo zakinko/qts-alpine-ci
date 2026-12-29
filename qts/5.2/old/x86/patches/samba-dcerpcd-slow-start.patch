@@ -1,0 +1,18 @@
+samba-dcerpcd, started on demand, exits 10 seconds after its start unless a worker has taken a client.
+On a slow machine the worker is still starting then, and the client is cut off.
+
+--- a/source3/rpc_server/rpc_host.c
++++ b/source3/rpc_server/rpc_host.c
+@@ -1350,6 +1350,12 @@
+ 
+ 	if (worker == NULL) {
+ 		DBG_DEBUG("No worker found for %s client\n", client_type);
++		/*
++		 * A worker is being started for this client. It can
++		 * take long on a slow machine: do not shut down as if
++		 * nobody had connected. When the worker exits, so do we.
++		 */
++		TALLOC_FREE(server->host->np_helper_shutdown);
+ 		return;
+ 	}
+ 

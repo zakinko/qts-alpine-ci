@@ -1,0 +1,26 @@
+smbpasswd takes the new password from "-U USER%PASSWORD", as QTS gives it.
+
+libuLinux_NAS runs "smbpasswd -c FILE -a -U USER%PASSWORD" for a new user, and
+the same without -a to change a password.  Without this it asks on the standard
+input, where there is nothing: the user is made, but cannot use SMB.
+
+--- a/source3/utils/smbpasswd.c
++++ b/source3/utils/smbpasswd.c
+@@ -165,8 +165,17 @@
+ 			lpcfg_set_cmdline(lp_ctx, "log level", optarg);
+ 			break;
+ 		case 'U': {
++			char *p = NULL;
++
+ 			got_username = True;
+ 			fstrcpy(user_name, optarg);
++			/* QTS gives the new password here: USER%PASSWORD */
++			p = strchr(user_name, '%');
++			if (p != NULL) {
++				*p = '\0';
++				SAFE_FREE(new_passwd);
++				new_passwd = smb_xstrdup(strchr(optarg, '%') + 1);
++			}
+ 			break;
+ 		case 'W':
+ 			local_flags |= LOCAL_SET_LDAP_ADMIN_PW;

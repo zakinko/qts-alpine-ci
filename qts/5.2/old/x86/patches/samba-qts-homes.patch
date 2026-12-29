@@ -1,0 +1,117 @@
+The shares "homes" and "home" of QTS, as its own smbd has them.
+
+"home" is for the user who connects, by "valid users = %u", which Samba does not
+expand: nobody gets in.  "homes" is an ordinary share with the homes of all
+users, for the administrators.  Samba takes that name for its own special share
+and adds one by the name of the user.
+
+--- a/source3/lib/util_namearray.c
++++ b/source3/lib/util_namearray.c
+@@ -82,6 +82,15 @@
+ 
+ 	*match = false;
+ 
++	/*
++	 * QTS writes "%u" in the lists of its share "home", for whoever
++	 * connects. There is no name to look up then.
++	 */
++	if (strcmp(name, "%u") == 0) {
++		*match = (username != NULL);
++		return true;
++	}
++
+ 	if (username != NULL) {
+ 		size_t domain_len = domain != NULL ? strlen(domain) : 0;
+ 
+--- a/source3/param/service.c
++++ b/source3/param/service.c
+@@ -69,39 +69,12 @@
+ 
+ int add_home_service(const char *service, const char *username, const char *homedir)
+ {
+-	int iHomeService;
+-
+-	if (!service || !homedir || homedir[0] == '\0')
+-		return -1;
+-
+-	if ((iHomeService = lp_servicenumber(HOMES_NAME)) < 0) {
+-		if ((iHomeService = load_registry_service(HOMES_NAME)) < 0) {
+-			return -1;
+-		}
+-	}
+-
+ 	/*
+-	 * If this is a winbindd provided username, remove
+-	 * the domain component before adding the service.
+-	 * Log a warning if the "path=" parameter does not
+-	 * include any macros.
++	 * QTS has an ordinary share of this name, with the homes of all users
++	 * in it, and "home" for the one of who connects. A copy of it by the
++	 * name of the user would only add a share that nobody made.
+ 	 */
+-
+-	{
+-		const char *p = strchr(service,*lp_winbind_separator());
+-
+-		/* We only want the 'user' part of the string */
+-		if (p) {
+-			service = p + 1;
+-		}
+-	}
+-
+-	if (!lp_add_home(service, iHomeService, username, homedir)) {
+-		return -1;
+-	}
+-
+-	return lp_servicenumber(service);
+-
++	return -1;
+ }
+ 
+ /**
+--- a/source3/smbd/smb1_service.c
++++ b/source3/smbd/smb1_service.c
+@@ -166,21 +166,7 @@
+ 	   username.
+ 	*/
+ 
+-	if (strequal(service_in,HOMES_NAME)) {
+-		if (session->homes_snum == -1) {
+-			DEBUG(2, ("[homes] share not available for "
+-				  "this user because it was not found "
+-				  "or created at session setup "
+-				  "time\n"));
+-			*status = NT_STATUS_BAD_NETWORK_NAME;
+-			return NULL;
+-		}
+-		DEBUG(5, ("making a connection to [homes] service "
+-			  "created at session setup time\n"));
+-		return make_connection_smb1(req, now,
+-					    session->homes_snum,
+-					    dev, status);
+-	} else if ((session->homes_snum != -1)
++	if ((session->homes_snum != -1)
+ 		   && strequal(service_in,
+ 			       lp_const_servicename(session->homes_snum))) {
+ 		DEBUG(5, ("making a connection to 'homes' service [%s] "
+--- a/source3/smbd/smb2_tcon.c
++++ b/source3/smbd/smb2_tcon.c
+@@ -264,17 +264,7 @@
+ 	}
+ 
+ 	/* TODO: do more things... */
+-	if (strequal(service,HOMES_NAME)) {
+-		if (session->homes_snum == -1) {
+-			DEBUG(2, ("[homes] share not available for "
+-				"user %s because it was not found "
+-				"or created at session setup "
+-				"time\n",
+-				session_info->unix_info->unix_name));
+-			return NT_STATUS_BAD_NETWORK_NAME;
+-		}
+-		snum = session->homes_snum;
+-	} else if ((session->homes_snum != -1)
++	if ((session->homes_snum != -1)
+                    && strequal(service,
+ 			lp_servicename(talloc_tos(), lp_sub, session->homes_snum))) {
+ 		snum = session->homes_snum;

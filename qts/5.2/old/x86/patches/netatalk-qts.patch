@@ -1,0 +1,329 @@
+The passwd UAMs and the login of netatalk as QTS 4.2.6 needs them.
+
+--- a/etc/afpd/auth.c
++++ b/etc/afpd/auth.c
+@@ -313,14 +313,50 @@
+     return AFP_OK;
+ }
+ 
++/*
++ * QTS keeps which user may use which service in a database of its own.  The
++ * afpd of QNAP asked it for AFP.  0 means yes.  A program that is missing,
++ * fails or does not answer keeps the user out.  afpd has SA_NOCLDWAIT for its
++ * children, with which system() never sees how the program ended.
++ */
++static bool qts_may_login(uid_t uid)
++{
++    struct sigaction dfl = {0};
++    struct sigaction old;
++    char cmd[128];
++    bool ok;
++
++    dfl.sa_handler = SIG_DFL;
++    sigemptyset(&dfl.sa_mask);
++
++    if (sigaction(SIGCHLD, &dfl, &old) != 0) {
++        return false;
++    }
++
++    snprintf(cmd, sizeof(cmd), "/alp/bin/busybox timeout -k 1 4 "
++             "/sbin/appriv -C -a1 -u %u >/dev/null 2>&1", (unsigned int)uid);
++
++    ok = system(cmd) == 0;
++
++    /* The home of a user is made at the first login. */
++    if (ok) {
++        snprintf(cmd, sizeof(cmd), "/alp/bin/busybox timeout -k 1 10 "
++                 "/sbin/create_home -u %u >/dev/null 2>&1", (unsigned int)uid);
++        (void)system(cmd);
++    }
++
++    sigaction(SIGCHLD, &old, NULL);
++    return ok;
++}
++
+ static int login(AFPObj *obj, struct passwd *pwd, void (*logout)(void),
+                  int expired)
+ {
+     bool admin = false;
+     int i;
+ 
+-    /* don't allow root login */
+-    if (pwd->pw_uid == 0) {
++    /* don't allow root login, but the administrator of QTS has uid 0 */
++    if (pwd->pw_uid == 0 && strcmp(pwd->pw_name, "admin") != 0) {
+         LOG(log_error, logtype_afpd, "login: root login denied!");
+         return AFPERR_NOTAUTH;
+     }
+@@ -329,6 +365,11 @@
+         LOG(log_error, logtype_dsi, "login: too many connections, limit: %d",
+             obj->cnx_max);
+         return AFPERR_MAXSESS;
++    }
++
++    if (!qts_may_login(pwd->pw_uid)) {
++        LOG(log_note, logtype_afpd, "login: %s may not use AFP", pwd->pw_name);
++        return AFPERR_NOTAUTH;
+     }
+ 
+     LOG(log_note, logtype_afpd, "Login by %s (%s)",
+--- /dev/null
++++ b/etc/uams/qts_shadow.h
+@@ -0,0 +1,41 @@
++#ifndef QTS_SHADOW_H
++#define QTS_SHADOW_H
++
++#include <shadow.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "qts_ntlm.h"
++
++/* stands for the password of a user of a domain; not what QTS writes */
++#define QTS_DOMAIN_PW "*domain*"
++
++/*
++ * QTS locks the user TimeMachine in shadow, so that it is of no use for the
++ * other services, and keeps its password in a file for AFP alone.  A user of a
++ * domain is not in shadow at all.
++ */
++static struct spwd *qts_getspnam(const char *name)
++{
++    static char domain_pw[] = QTS_DOMAIN_PW;
++    static struct spwd domain = {.sp_pwdp = domain_pw, .sp_max = -1};
++    struct spwd *sp = NULL;
++    FILE *f;
++
++    if (strcmp(name, "TimeMachine") != 0
++            || (f = fopen("/etc/config/shadow.tm", "re")) == NULL) {
++        if (!qts_is_local_user(name)) {
++            return &domain;
++        }
++
++        return getspnam(name);
++    }
++
++    while ((sp = fgetspent(f)) != NULL && strcmp(sp->sp_namp, name) != 0)
++        ;
++
++    fclose(f);
++    return sp;
++}
++
++#endif
+--- a/etc/uams/uams_dhx2_passwd.c
++++ b/etc/uams/uams_dhx2_passwd.c
+@@ -25,7 +25,7 @@
+ #endif
+ 
+ #ifdef SHADOWPW
+-#include <shadow.h>
++#include "qts_shadow.h"
+ #endif
+ 
+ #include <atalk/afp.h>
+@@ -198,7 +198,7 @@
+     /* Initialize passwd/shadow */
+ #ifdef SHADOWPW
+ 
+-    if ((sp = getspnam(dhxpwd->pw_name)) == NULL) {
++    if ((sp = qts_getspnam(dhxpwd->pw_name)) == NULL) {
+         LOG(log_info, logtype_uams, "DHX2: no shadow passwd entry for this user");
+         return AFPERR_NOTAUTH;
+     }
+@@ -659,7 +659,9 @@
+ #else
+     p = crypt(ibuf, dhxpwd->pw_passwd);
+ 
+-    if (strcmp(p, dhxpwd->pw_passwd) == 0) {
++    if (strcmp(dhxpwd->pw_passwd, QTS_DOMAIN_PW) == 0
++            ? qts_domain_login(dhxpwd->pw_name, ibuf)
++            : strcmp(p, dhxpwd->pw_passwd) == 0) {
+ #endif
+         *uam_pwd = dhxpwd;
+         ret = AFP_OK;
+@@ -668,7 +670,7 @@
+     explicit_bzero(ibuf, PASSWDLEN);
+ #ifdef SHADOWPW
+ 
+-    if ((sp = getspnam(dhxpwd->pw_name)) == NULL) {
++    if ((sp = qts_getspnam(dhxpwd->pw_name)) == NULL) {
+         LOG(log_info, logtype_uams, "no shadow passwd entry for %s", dhxpwd->pw_name);
+         ret = AFPERR_NOTAUTH;
+         goto exit;
+@@ -744,6 +746,13 @@
+ 
+ 
+ UAM_MODULE_EXPORT struct uam_export uams_dhx2_passwd = {
++    UAM_MODULE_SERVER,
++    UAM_MODULE_VERSION,
++    uam_setup, uam_cleanup
++};
++
++/* The name in the afp.conf that QTS writes */
++UAM_MODULE_EXPORT struct uam_export uams_dhx2_pam = {
+     UAM_MODULE_SERVER,
+     UAM_MODULE_VERSION,
+     uam_setup, uam_cleanup
+--- a/etc/uams/uams_dhx_passwd.c
++++ b/etc/uams/uams_dhx_passwd.c
+@@ -23,7 +23,7 @@
+ #endif /* ! HAVE_CRYPT_H */
+ 
+ #ifdef SHADOWPW
+-#include <shadow.h>
++#include "qts_shadow.h"
+ #endif /* SHADOWPW */
+ 
+ #include <gcrypt.h>
+@@ -106,7 +106,7 @@
+ 
+ #ifdef SHADOWPW
+ 
+-    if ((sp = getspnam(dhxpwd->pw_name)) == NULL) {
++    if ((sp = qts_getspnam(dhxpwd->pw_name)) == NULL) {
+         LOG(log_info, logtype_uams, "no shadow passwd entry for %s", username);
+         return AFPERR_NOTAUTH;
+     }
+@@ -424,7 +424,7 @@
+     explicit_bzero(rbuf, PASSWDLEN);
+ #ifdef SHADOWPW
+ 
+-    if ((sp = getspnam(dhxpwd->pw_name)) == NULL) {
++    if ((sp = qts_getspnam(dhxpwd->pw_name)) == NULL) {
+         LOG(log_info, logtype_uams, "no shadow passwd entry for %s", dhxpwd->pw_name);
+         return AFPERR_NOTAUTH;
+     }
+@@ -475,6 +475,13 @@
+ };
+ 
+ UAM_MODULE_EXPORT struct uam_export uams_dhx_passwd = {
++    UAM_MODULE_SERVER,
++    UAM_MODULE_VERSION,
++    uam_setup, uam_cleanup
++};
++
++/* The name in the afp.conf that QTS writes */
++UAM_MODULE_EXPORT struct uam_export uams_dhx_pam = {
+     UAM_MODULE_SERVER,
+     UAM_MODULE_VERSION,
+     uam_setup, uam_cleanup
+--- a/etc/cnid_dbd/main.c
++++ b/etc/cnid_dbd/main.c
+@@ -644,7 +644,8 @@
+         strlcpy(obj.username, username, MAXUSERLEN);
+         obj.uid = uid_from_name(username);
+ 
+-        if (!obj.uid) {
++        /* the administrator of QTS has uid 0 */
++        if (!obj.uid && strcmp(username, "admin") != 0) {
+             EC_FAIL_LOG("unknown user: '%s'", username);
+         }
+     }
+--- a/etc/cnid_dbd/cnid_metad.c
++++ b/etc/cnid_dbd/cnid_metad.c
+@@ -711,7 +711,8 @@
+             strlcpy(obj.username, username, MAXUSERLEN);
+             obj.uid = uid_from_name(username);
+ 
+-            if (!obj.uid) {
++            /* the administrator of QTS has uid 0 */
++            if (!obj.uid && strcmp(username, "admin") != 0) {
+                 goto loop_end;
+             }
+         } else {
+--- a/libatalk/util/netatalk_conf.c
++++ b/libatalk/util/netatalk_conf.c
+@@ -671,6 +671,52 @@
+  * @returns 0: list exists, but name isn't in it
+  * @returns 1: in list
+  */
++/*
++ * QTS writes a list of users as "root","@everyone", of which iniparser takes
++ * only the first.  Behind a comma it takes the whole line, and accessvol()
++ * passes over the comma.
++ */
++static INIPARSER_DICTIONARY *qts_load_conf(const char *path)
++{
++    INIPARSER_DICTIONARY *conf = NULL;
++    FILE *in, *out;
++    char *buf = NULL, *line = NULL, *p, *q;
++    size_t len = 0, size = 0;
++
++    if ((in = fopen(path, "re")) == NULL) {
++        return NULL;
++    }
++
++    if ((out = open_memstream(&buf, &len)) != NULL) {
++        while (getline(&line, &size, in) > 0) {
++            p = strchr(line, '=');
++
++            if (p != NULL) {
++                p++;
++                p += strspn(p, " \t");
++            }
++
++            if (p != NULL && *p == '"' && (q = strchr(p + 1, '"')) != NULL
++                    && q[1 + strspn(q + 1, " \t")] == ',') {
++                fprintf(out, "%.*s,%s", (int)(p - line), line, p);
++            } else {
++                fputs(line, out);
++            }
++        }
++
++        if (fclose(out) == 0 && len > 0
++                && (out = fmemopen(buf, len, "r")) != NULL) {
++            conf = iniparser_load_file(out, path);
++            fclose(out);
++        }
++    }
++
++    free(line);
++    free(buf);
++    fclose(in);
++    return conf;
++}
++
+ static int accessvol(const AFPObj *obj, const char *args, const char *name)
+ {
+     EC_INIT;
+@@ -1675,7 +1721,7 @@
+             tmpname[i] = ':';
+         }
+ 
+-    if (getoption_bool(obj->iniconfig, INISEC_GLOBAL, "vol dbnest", NULL, 0)) {
++    if (getoption_bool(obj->iniconfig, INISEC_GLOBAL, "vol dbnest", NULL, 1)) {
+         EC_NULL(volume->v_dbpath = strdup(path));
+     } else {
+         /* Not vdgoption_str(): the [Global] level has its own semantics
+@@ -1947,8 +1993,12 @@
+      * 1) neither the rolist nor the rwlist exist -> rw
+      * 2) rolist exists -> ro if user is in it.
+      * 3) rwlist exists -> ro unless user is in it.
++     * QTS puts the owner of a home into both, and @everyone into rolist: as in
++     * smb.conf, who is in rwlist may write.
+      */
+     if (pwd &&
++            accessvol(obj, getoption_str(obj->iniconfig, section, "rwlist", preset,
++                                         NULL), pwd->pw_name) != 1 &&
+             (accessvol(obj, getoption_str(obj->iniconfig, section, "rolist", preset, NULL),
+                        pwd->pw_name) == 1
+              || accessvol(obj, getoption_str(obj->iniconfig, section, "rwlist", preset,
+@@ -2754,7 +2804,7 @@
+     LOG(log_debug, logtype_afpd, "load_afp_conf_vols: loading: %s",
+         obj->options.configfile);
+     become_root();
+-    obj->iniconfig = iniparser_load(obj->options.configfile);
++    obj->iniconfig = qts_load_conf(obj->options.configfile);
+     unbecome_root();
+     EC_ZERO_LOG(readvolfile(obj, pwresult));
+     struct vol *nextvol, *prevvol;
+@@ -3236,7 +3286,7 @@
+     options->afpstats_group = false;
+     options->afpstats_gid = 0;
+     become_root();
+-    config = iniparser_load(AFPObj->options.configfile);
++    config = qts_load_conf(AFPObj->options.configfile);
+     unbecome_root();
+ 
+     if (config == NULL) {

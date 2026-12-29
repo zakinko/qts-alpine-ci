@@ -1,0 +1,12 @@
+#!/bin/sh
+# openssl of Alpine.  The CGI programs of QTS cut the issuer of a certificate
+# out of "/C=TW/O=..." at the slashes, the way OpenSSL 1.0 has written names.
+# Without this they would compare two empty strings and take any pair for a
+# match.
+if [ "${1:-}" = x509 ]; then
+	case " $* " in
+	*' -nameopt '*)	;;
+	*)		shift; set -- x509 -nameopt compat "$@" ;;
+	esac
+fi
+exec @BIN@/openssl.bin "$@"

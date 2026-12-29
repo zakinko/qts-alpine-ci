@@ -1,0 +1,14 @@
+As sh, bash looks for the file of "." only in PATH. The sh of QTS, bash 3.2, also looks in the current
+directory, and the installer of every QPKG counts on that (". qpkg.cfg").
+
+--- a/general.c
++++ b/general.c
+@@ -107,7 +107,7 @@
+       interactive_comments = source_uses_path = 1;
+       expand_aliases = expaliases_flag = 1;
+       inherit_errexit = 1;
+-      source_searches_cwd = 0;
++      source_searches_cwd = 1;
+       print_shift_error = 1;
+     }
+

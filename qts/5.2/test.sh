@@ -1,0 +1,195 @@
+#!/bin/sh
+#
+# test.sh W [official]: start W/vm, set it up and test it
+#
+# On the runner.  The NAS has 1 GB and no KVM, so this takes hours.  It is
+# started three times: for the setup, after which the disk gets what a firmware
+# update leaves there; with that; and once more, to see that all of it stays.
+# With "official" it is the firmware of QNAP as it is, to compare with.
+
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+W=$1 kind=${2:-alpine}
+vm=$W/vm/$kind
+export PORT=${PORT:-19100}
+http=$PORT smb=$((PORT + 2)) https=$((PORT + 3)) shell=$((PORT + 9)) files=$((PORT + 20))
+U=http://127.0.0.1:$http/cgi-bin
+start=$(date +%s)
+
+say()
+{
+	printf '%5d s  %s\n' $(($(date +%s) - start)) "$*"
+}
+
+fail()
+{
+	say "FAILED: $*"
+	guest 300 < "$here/state.sh" || :
+	exit 1
+}
+
+running()
+{
+	kill -0 "$(cat "$vm/run")" 2> /dev/null
+}
+
+# until_ok SECONDS WHAT COMMAND...
+until_ok()
+{
+	limit=$(($(date +%s) + $1)) what=$2
+	shift 2
+	until "$@" > /dev/null 2>&1; do
+		running || { say "FAILED: the VM has gone, waiting for: $what"; exit 1; }
+		[ "$(date +%s)" -lt $limit ] || fail "not in time: $what"
+		sleep 10
+	done
+	say "$what"
+}
+
+boot()
+{
+	TIME=20000 python3 -I "$here/run.py" "$vm" < /dev/null > "$vm/err" 2>&1 &
+	echo $! > "$vm/run"
+	say "started"
+}
+
+guest()
+{
+	python3 -I "$here/../guest.py" $shell "$1"
+}
+
+quick()
+{
+	curl -sf -m 600 "$U/quick/quick.cgi?todo=$1${2:-}"
+}
+
+apply()
+{
+	quick "$@" | grep -q '<Result>success' || fail "$1"
+}
+
+page()
+{
+	quick get_apply_status | grep -q .
+}
+
+finished()
+{
+	quick get_apply_status | grep -q apply_finish
+}
+
+setup()
+{
+	encoded=$(printf %s "$password" | openssl base64 -A |
+	    sed 's/+/%2B/g;s,/,%2F,g;s/=/%3D/g')
+	quick get_all > /dev/null
+	quick get_diskinfo > /dev/null
+	apply set_serverinfo '&SERVER_NAME=CITEST'
+	apply set_password "&administrator_user=tester&administrator_passwd=$encoded"
+	apply set_timeinfo '&time_mode=3&TIMEZONE=Asia/Tokyo&SPECIFIC_SERVER=pool.ntp.org'
+	apply set_networkinfo '&LAN_USAGE=DHCP'
+	apply set_serviceinfo '&Samba_func=1&NFS_func=1&WebFileManager_func=1'
+	apply do_quick
+	say "the setup has started"
+}
+
+# The flash is not there, so the disk gets what an update would put on it.
+update()
+{
+	(cd "$vm/update" && exec python3 -m http.server --bind 127.0.0.1 $files) \
+	    > /dev/null 2>&1 &
+	server=$!
+	{
+		echo "cd /mnt/HDA_ROOT && mkdir -p update && cd update || exit 1"
+		for f in "$vm"/update/*; do
+			echo "wget -q http://10.0.2.2:$files/${f##*/} || exit 1"
+		done
+		echo 'sync; for f in *.cksum; do set -- $(cat $f); [ "$1" = "$(cksum ${f%.cksum} | cut -d" " -f1)" ] || exit 1; done'
+	} | guest 3000 || fail "the files of the update"
+	kill $server
+	say "the files of the update are on the disk"
+}
+
+login()
+{
+	encoded=$(printf %s "$1" | openssl base64 -A)
+	curl -sf -m 120 --data-urlencode user=tester --data-urlencode "pwd=$encoded" \
+	    $U/authLogin.cgi | grep -q '<authPassed><!\[CDATA\[1'
+}
+
+https()
+{
+	[ "$(curl -skL -m 60 -o /dev/null -w '%{http_code}' https://127.0.0.1:$https/)" = 200 ]
+}
+
+# smb PASSWORD: put a file on the share and get it back
+smb()
+{
+	(umask 077; printf 'username=tester\npassword=%s\n' "$1" > "$vm/auth")
+	: > "$vm/back"
+	smbclient //127.0.0.1/Public -p $smb -A "$vm/auth" -m SMB3 -t 120 \
+	    -c "put $vm/data citest; get citest $vm/back; del citest" &&
+	    cmp "$vm/data" "$vm/back"
+}
+
+services()
+{
+	until_ok 7200 "login" login "$password"
+	if login "$password"x; then
+		fail "login with a wrong password"
+	fi
+	until_ok 3600 "boot finished" booted
+	until_ok 1200 "https" https
+	until_ok 1200 "SMB: written and read" smb "$password"
+	if smb "$password"x > /dev/null 2>&1; then
+		fail "SMB with a wrong password"
+	fi
+	{ printf "P='%s'\n" "$password"; cat "$here/nfs.sh"; } | guest 3600 ||
+	    fail "NFS"
+	say "NFS"
+	guest 6000 < "$here/sign.sh" || fail "signatures"
+	say "signatures"
+	guest 600 < "$here/memory.sh" || fail "memory"
+}
+
+# the last script of rcS
+booted()
+{
+	echo '! ps | grep -q "[r]cS" && [ ! -e /tmp/booting ]' | guest 60
+}
+
+restart()
+{
+	echo '(sleep 2; /sbin/reboot) > /dev/null 2>&1 &' | guest 60
+	i=0
+	while running; do
+		i=$((i + 1))
+		[ $i -lt 360 ] || fail "it does not go down"
+		sleep 10
+	done
+	say "down"
+	boot
+}
+
+sudo apt-get update -q > /dev/null
+sudo apt-get install -qy --no-install-recommends qemu-system-arm smbclient \
+    > /dev/null
+password=$(openssl rand -hex 9)
+head -c 5000000 /dev/urandom > "$vm/data"
+truncate -s 24G "$vm/d1.img" "$vm/d2.img"
+trap 'kill "$(cat "$vm/run")" 2> /dev/null || :' EXIT
+
+boot
+until_ok 7200 "the page of the setup" page
+setup
+until_ok 14400 "the setup is finished" finished
+update
+restart
+until_ok 7200 "login" login "$password"
+{ printf "P='%s'\n" "$password"; cat "$here/volume.sh"; } | guest 7200 ||
+    fail "the volume"
+say "the volume is there"
+services
+restart
+services
+say "all passed"

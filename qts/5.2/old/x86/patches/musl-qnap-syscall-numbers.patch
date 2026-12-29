@@ -1,0 +1,46 @@
+The 3.4.6 kernel of QNAP (QTS 4.2.6, i386) has calls of its own at 349 to 353,
+where later kernels have other ones:
+
+	349 qnap_rmdir			kcmp
+	350 qnap_unlink			finit_module
+	351 set_ipsec_rules		sched_setattr
+	352 get_ipsec_vio_acc_list	sched_getattr
+	353 qnap_find_filename		renameat2
+
+A program that asks for the later call gets EFAULT, or success, instead of the
+ENOSYS that makes it fall back. Answer ENOSYS here and do not enter the kernel.
+
+--- a/src/linux/renameat2.c
++++ b/src/linux/renameat2.c
+@@ -1,5 +1,6 @@
+ #define _GNU_SOURCE
+ #include <stdio.h>
++#include <errno.h>
+ #include "syscall.h"
+ 
+ int renameat2(int oldfd, const char *old, int newfd, const char *new, unsigned flags)
+@@ -7,5 +8,6 @@
+ #ifdef SYS_renameat
+ 	if (!flags) return syscall(SYS_renameat, oldfd, old, newfd, new);
+ #endif
+-	return syscall(SYS_renameat2, oldfd, old, newfd, new, flags);
++	/* the kernel of QNAP has another call at this number */
++	return __syscall_ret(-ENOSYS);
+ }
+--- a/src/misc/syscall.c
++++ b/src/misc/syscall.c
+@@ -1,5 +1,6 @@
+ #define _BSD_SOURCE
+ #include <unistd.h>
++#include <errno.h>
+ #include "syscall.h"
+ #include <stdarg.h>
+ 
+@@ -17,5 +18,7 @@
+ 	e=va_arg(ap, syscall_arg_t);
+ 	f=va_arg(ap, syscall_arg_t);
+ 	va_end(ap);
++	/* the kernel of QNAP has other calls at these numbers */
++	if (n >= SYS_kcmp && n <= SYS_renameat2) return __syscall_ret(-ENOSYS);
+ 	return __syscall_ret(__syscall(n,a,b,c,d,e,f));
+ }

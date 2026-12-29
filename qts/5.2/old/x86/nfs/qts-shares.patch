@@ -1,0 +1,138 @@
+--- a/utils/mountd/mountd.c
++++ b/utils/mountd/mountd.c
+@@ -18,6 +18,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <getopt.h>
++#include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <sys/resource.h>
+@@ -38,6 +39,68 @@
+ static exports		get_exportlist(void);
+ static struct nfs_fh_len *get_rootfh(struct svc_req *, dirpath *, nfs_export **, mountstat3 *, int v3);
+ 
++/*
++ * QTS exports shares, which are links in /share to a directory of a volume, and a client may name
++ * them as /NAME as well as by the path. Upper and lower case are the same in the name of a share.
++ */
++#define QTS_SHARES	"/share"
++
++/* The path of DIR, which is /NAME or below it, in RESOLVED; or DIR when there is no such share. */
++static char *
++qts_share_path(char *dir, char *resolved, size_t size)
++{
++	const char	*name = dir + strspn(dir, "/");
++	size_t		len = strcspn(name, "/");
++	char		path[MAXPATHLEN+1];
++	struct dirent	*d;
++	struct stat	st;
++	DIR		*dp;
++	int		n;
++
++	if (len == 0 || (len == strlen(QTS_SHARES + 1) && name[len] == '/' &&
++	    strncmp(name, QTS_SHARES + 1, len) == 0))
++		return dir;
++	if ((dp = opendir(QTS_SHARES)) == NULL)
++		return dir;
++	while ((d = readdir(dp)) != NULL) {
++		if (strncasecmp(d->d_name, name, len) != 0 || d->d_name[len] != '\0')
++			continue;
++		n = snprintf(path, sizeof(path), QTS_SHARES "/%s", d->d_name);
++		if (n < 0 || (size_t)n >= sizeof(path) || lstat(path, &st) < 0 || !S_ISLNK(st.st_mode))
++			continue;
++		n = snprintf(resolved, size, "%s%s", path, name + len);
++		if (n >= 0 && (size_t)n < size)
++			dir = resolved;
++		break;
++	}
++	closedir(dp);
++	return dir;
++}
++
++/* What clients are shown for the exported DIR: /NAME when a share leads there. To be freed. */
++static char *
++qts_share_name(const char *dir)
++{
++	char		path[MAXPATHLEN+1], target[MAXPATHLEN+1];
++	struct dirent	*d;
++	struct stat	st;
++	DIR		*dp;
++	int		n;
++
++	if ((dp = opendir(QTS_SHARES)) == NULL)
++		return xstrdup(dir);
++	while ((d = readdir(dp)) != NULL) {
++		n = snprintf(path, sizeof(path), QTS_SHARES "/%s", d->d_name);
++		if (n < 0 || (size_t)n >= sizeof(path) || lstat(path, &st) < 0 || !S_ISLNK(st.st_mode) ||
++		    realpath(path, target) == NULL || strcmp(target, dir) != 0)
++			continue;
++		dir = path + strlen(QTS_SHARES);
++		break;
++	}
++	closedir(dp);
++	return xstrdup(dir);
++}
++
+ int reverse_resolve = 0;
+ int manage_gids;
+ int use_ipaddr = -1;
+@@ -195,11 +258,13 @@
+ 	nfs_export	*exp;
+ 	char		*p = *argp;
+ 	char		rpath[MAXPATHLEN+1];
++	char		spath[MAXPATHLEN+1];
+ 	char		buf[INET6_ADDRSTRLEN];
+ 
+ 	if (*p == '\0')
+ 		p = "/";
+ 
++	p = qts_share_path(p, spath, sizeof(spath));
+ 	if (nfsd_realpath(p, rpath) != NULL) {
+ 		rpath[sizeof (rpath) - 1] = '\0';
+ 		p = rpath;
+@@ -279,6 +344,7 @@
+ 	struct stat	stb;
+ 	nfs_export	*exp;
+ 	char		rpath[MAXPATHLEN+1];
++	char		spath[MAXPATHLEN+1];
+ 	char		*p = *path;
+ 	char buf[INET6_ADDRSTRLEN];
+ 
+@@ -291,6 +357,7 @@
+ 	auth_reload();
+ 
+ 	/* Resolve symlinks */
++	p = qts_share_path(p, spath, sizeof(spath));
+ 	if (nfsd_realpath(p, rpath) != NULL) {
+ 		rpath[sizeof (rpath) - 1] = '\0';
+ 		p = rpath;
+@@ -391,6 +458,7 @@
+ 	nfs_export	*exp;
+ 	struct nfs_fh_len *fh;
+ 	char		rpath[MAXPATHLEN+1];
++	char		spath[MAXPATHLEN+1];
+ 	char		*p = *path;
+ 	char		buf[INET6_ADDRSTRLEN];
+ 
+@@ -401,6 +469,7 @@
+ 	auth_reload();
+ 
+ 	/* Resolve symlinks */
++	p = qts_share_path(p, spath, sizeof(spath));
+ 	if (nfsd_realpath(p, rpath) != NULL) {
+ 		rpath[sizeof (rpath) - 1] = '\0';
+ 		p = rpath;
+@@ -586,6 +655,12 @@
+ 		}
+ 	}
+ 
++	for (e = elist; e; e = e->ex_next) {
++		char *name = qts_share_name(e->ex_dir);
++
++		free(e->ex_dir);
++		e->ex_dir = name;
++	}
+ 	return elist;
+ }
+ 

@@ -1,0 +1,43 @@
+--- a/src/misc/getentropy.c
++++ b/src/misc/getentropy.c
+@@ -2,8 +2,30 @@
+ #include <unistd.h>
+ #include <sys/random.h>
+ #include <pthread.h>
++#include "syscall.h"
+ #include <errno.h>
++#include <fcntl.h>
+ 
++/* getrandom came with Linux 3.17, and QTS 4 runs on 3.4.  Without it the
++ * source is the device, as it was for every program before 3.17. */
++static int from_urandom(char *pos, size_t len)
++{
++	int fd = open("/dev/urandom", O_RDONLY|O_CLOEXEC);
++	if (fd < 0) return -1;
++	while (len) {
++		ssize_t n = read(fd, pos, len);
++		if (n < 0 && errno == EINTR) continue;
++		if (n <= 0) {
++			if (!n) errno = EIO;
++			break;
++		}
++		pos += n;
++		len -= n;
++	}
++	__syscall(SYS_close, fd);
++	return len ? -1 : 0;
++}
++
+ int getentropy(void *buffer, size_t len)
+ {
+ 	int cs, ret = 0;
+@@ -20,7 +42,8 @@
+ 		ret = getrandom(pos, len, 0);
+ 		if (ret < 0) {
+ 			if (errno == EINTR) continue;
+-			else break;
++			if (errno == ENOSYS) ret = from_urandom(pos, len);
++			break;
+ 		}
+ 		pos += ret;
+ 		len -= ret;

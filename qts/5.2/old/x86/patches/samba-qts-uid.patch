@@ -1,0 +1,28 @@
+"%q" in smb.conf is the uid of the user, as in the smbd of QTS.
+
+QTS makes the home directory of a user when he first opens the share "home":
+"root preexec = /sbin/create_home -u '%q'".  Left as it is, "%q" reads as uid 0
+there, only the home of admin is made, and nobody else gets into the share.
+
+--- a/source3/lib/substitute.c
++++ b/source3/lib/substitute.c
+@@ -641,6 +641,19 @@
+ 		case 'u':
+ 			a_string = realloc_string_sub(a_string, "%u", user);
+ 			break;
++		case 'q': {
++			struct passwd *pw;
++			fstring uid;
++
++			pw = Get_Pwnam_alloc(talloc_tos(), user);
++			if (pw != NULL) {
++				fstr_sprintf(uid, "%u", (unsigned)pw->pw_uid);
++				a_string = realloc_string_sub(a_string, "%q",
++							      uid);
++			}
++			TALLOC_FREE(pw);
++			break;
++		}
+ 		default:
+ 			break;
+ 		}

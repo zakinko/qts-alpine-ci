@@ -1,0 +1,110 @@
+#!/bin/sh
+#
+# wget and curl of Alpine with the proxy that is set in QTS. Installed under both names.
+#
+# The ones of QTS are changed to read the proxy from uLinux.conf. The user and
+# the password go in the environment, not in the arguments, which ps shows.
+
+CONF=/etc/config/uLinux.conf
+real=/alp/usr/bin/${0##*/}
+
+get()
+{
+	/sbin/getcfg System "$1" -d "" -f "$CONF" 2>/dev/null
+}
+
+# Encode what ends the user or the password in a URL.
+encode()
+{
+	printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/@/%40/g' \
+	    -e 's,/,%2F,g' -e 's/?/%3F/g' -e 's/#/%23/g' -e 's/;/%3B/g'
+}
+
+proxy=$(get "proxy server")
+if [ -n "$proxy" ]; then
+	user=$(get "proxy username")
+	if [ -n "$user" ]; then
+		auth=$(encode "$user"):$(encode "$(get "proxy password")")@
+	else
+		auth=
+	fi
+	http_proxy=http://$auth${proxy#http://}
+	https_proxy=$http_proxy
+	ftp_proxy=$http_proxy
+	no_proxy=localhost,127.0.0.1
+	export http_proxy https_proxy ftp_proxy no_proxy
+fi
+
+SSL_CERT_FILE=${SSL_CERT_FILE:-/alp/etc/ca-certificates.crt}
+CURL_CA_BUNDLE=${CURL_CA_BUNDLE:-$SSL_CERT_FILE}
+export SSL_CERT_FILE CURL_CA_BUNDLE
+
+# The wget of QTS has an option of its own, --gen-temp-file: it keeps the state
+# of the download in /tmp/qget/PID, where the App Center and the live update look
+# for it. PID is the process that they started, so this one stays until the end.
+state=/tmp/qget/$$
+log=/tmp/qget/.$$.log
+
+# What the last answer of the server says that is still to come
+to_come()
+{
+	sed -n 's/^ *[Cc]ontent-[Ll]ength: *\([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1
+}
+
+# report [LINE]: write the state, with one more line at its end
+report()
+{
+	saved=0
+	[ ! -f "$file" ] || saved=$(stat -c %s "$file")
+	length=$(to_come)
+	total=$((begin + ${length:-0}))
+	percent=0
+	[ "$total" -eq 0 ] || percent=$((saved * 100 / total))
+	[ "$percent" -le 100 ] || percent=100
+	{
+		printf '%s\n' 'time_left:<unknown>' upload_rate:0.0 uptotal:0.0 \
+		    downtotal:0.0 seed:0 down_peer:0 "download_to:$file" \
+		    "start_time:$start" saving:0.0 last_size:0.0 "saved:$saved" \
+		    "percent_done:$percent"
+		[ $# -eq 0 ] || printf '%s\n' "$1"
+	} > "$state.new"
+	mv -f "$state.new" "$state"
+}
+
+# download [ARGUMENT]...: those of wget, without --gen-temp-file
+download()
+{
+	dir=. file= url= last=
+	for a; do
+		case $last in -P) dir=$a;; -O) file=$a;; esac
+		case $a in *://*) url=$a;; esac
+		last=$a
+	done
+	url=${url%%\?*}
+	[ -n "$file" ] || file=$dir/${url##*/}
+	begin=0
+	[ ! -f "$file" ] || begin=$(stat -c %s "$file")
+	start=$(date +%s)
+	mkdir -p /tmp/qget
+	: > "$log"
+	"$real" -S -o "$log" "$@" &
+	pid=$!
+	trap 'kill $pid 2>/dev/null; rm -f "$log"; exit 143' INT TERM HUP
+	while report; kill -0 $pid 2>/dev/null; do
+		sleep 1
+	done
+	wait $pid
+	rc=$?
+	# 4: the network
+	if [ $rc -eq 4 ]; then report 'ERROR:failed.'; else report; fi
+	rm -f "$log"
+	exit $rc
+}
+
+own=
+for a; do
+	shift
+	if [ "$a" = --gen-temp-file ]; then own=yes; else set -- "$@" "$a"; fi
+done
+[ -z "$own" ] || download "$@"
+exec "$real" "$@"

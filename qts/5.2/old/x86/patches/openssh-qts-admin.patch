@@ -1,0 +1,45 @@
+Let only admin in unless AllowUsers names others, as the sshd of QTS 4.2.6 does
+(it adds "admin" to the list after reading sshd_config).  A Match block with its
+own AllowUsers still replaces the list.
+
+The home of admin is /root for ssh and sshd, as it was there.
+
+--- a/servconf.c
++++ b/servconf.c
+@@ -324,6 +324,18 @@
+ 		options->pam_service_name = xstrdup(SSHD_PAM_SERVICE);
+ #endif
+ 
++	/*
++	 * The sshd of QNAP puts admin on AllowUsers when it is not there, so
++	 * that no other user of the NAS gets in unless the file names him.
++	 * They all have a shell in passwd.
++	 */
++	for (i = 0; i < options->num_allow_users; i++)
++		if (strcmp(options->allow_users[i], "admin") == 0)
++			break;
++	if (i == options->num_allow_users)
++		opt_array_append("[default]", 0, "AllowUsers",
++		    &options->allow_users, &options->num_allow_users, "admin");
++
+ 	if (options->num_host_key_files == 0) {
+ 		/* fill default hostkeys */
+ 		servconf_add_hostkey("[default]", 0, options,
+--- a/misc.c
++++ b/misc.c
+@@ -560,6 +560,15 @@
+ 	copy->pw_class = xstrdup(pw->pw_class == NULL ? "" : pw->pw_class);
+ #endif
+ 	copy->pw_dir = xstrdup(pw->pw_dir == NULL ? "" : pw->pw_dir);
++	/*
++	 * The home of the administrator of QTS is a share, which may be
++	 * missing or open to others.  The sshd of QNAP takes /root, whose
++	 * .ssh is kept with the configuration.
++	 */
++	if (strcmp(copy->pw_name, "admin") == 0) {
++		free(copy->pw_dir);
++		copy->pw_dir = xstrdup("/root");
++	}
+ 	copy->pw_shell = xstrdup(pw->pw_shell == NULL ? "" : pw->pw_shell);
+ 	return copy;
+ }

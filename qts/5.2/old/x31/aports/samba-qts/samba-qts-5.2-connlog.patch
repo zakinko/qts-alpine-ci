@@ -1,0 +1,32 @@
+The message of the connection log in QTS 5.2: the names are longer in front of
+it and there are more fields after it.  Offsets and size are those that
+SendConnToLogEngineEx4() of its libuLinux_Util uses.
+
+--- a/source3/auth/qts_connlog.c
++++ b/source3/auth/qts_connlog.c
+@@ -28,18 +28,19 @@
+ /* What qLogEngined, a 32 bit program, reads.  The unnamed parts stay zero. */
+ struct qts_log_msg {
+ 	long mtype;
+-	char unused1[1348];
+-	int32_t level;		/* 1352 */
++	char unused1[3212];
++	int32_t level;		/* 3216 */
+ 	char unused2[44];
+-	char user[65];		/* 1400 */
++	char user[65];		/* 3264 */
+ 	char addr[65];
+ 	char computer[65];
+ 	char resource[1025];
+-	int32_t service;	/* 2620 */
++	int32_t service;	/* 4484 */
+ 	int32_t action;
++	char unused3[716];
+ };
+-_Static_assert(offsetof(struct qts_log_msg, level) == 1352 &&
+-	       sizeof(struct qts_log_msg) == 2628, "layout of qLogEngined");
++_Static_assert(offsetof(struct qts_log_msg, service) == 4484 &&
++	       sizeof(struct qts_log_msg) == 5208, "layout of qLogEngined");
+ 
+ /*
+  * One line for the connection log of QTS, which also counts the failed logons

@@ -1,0 +1,65 @@
+# nfs-utils of Alpine without Kerberos, for the services of QTS.  rpc.mountd
+# also knows the shares as /NAME (old/x86/nfs).
+# Its libnfsidmap reads modules from a directory of its own; /usr/lib/libnfsidmap
+# has that of glibc, for rpc.svcgssd.
+pkgname=nfs-qts
+pkgver=2.6.4
+pkgrel=0
+pkgdesc="NFS server for QTS"
+url="https://linux-nfs.org/"
+arch="all"
+license="GPL-2.0-only"
+options="!check !fhs"
+makedepends_build="autoconf automake libtool"
+makedepends_host="bsd-compat-headers keyutils-dev libcap-dev libevent-dev
+	libtirpc-dev libuuid-dev linux-headers musl-libintl sqlite-dev"
+makedepends="$makedepends_build $makedepends_host"
+source="https://www.kernel.org/pub/linux/utils/nfs-utils/$pkgver/nfs-utils-$pkgver.tar.xz
+	musl-getservbyport.patch
+	musl-stat64.patch
+	include-unistd.patch
+	qts-shares.patch"
+builddir="$srcdir/nfs-utils-$pkgver"
+
+prepare() {
+	default_prepare
+	autoreconf -vif
+}
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--with-statduser=guest \
+		--with-pluginpath=/alp/usr/lib/libnfsidmap \
+		--without-tcp-wrappers \
+		--with-rpcgen=${RPCGEN:-internal} \
+		--enable-ipv6 \
+		--enable-nfsv4 \
+		--disable-nfsv41 \
+		--disable-nfsdcld \
+		--disable-nfsdcltrack \
+		--disable-nfsrahead \
+		--disable-gss \
+		--disable-ldap \
+		--disable-mount \
+		--disable-uuid \
+		--disable-static
+	# it would link again at install, with the libraries of this machine
+	find . -name libtool -exec sed -i 's/need_relink=yes/need_relink=no/' {} +
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/share
+}
+sha512sums="
+3aa4c28780c2dd46aa2d57dffdb79a6146478359d449f636cef3c789e9b1f111cd7492b7b817b9600c9805f45ae0afdc1319c7746fac95963383b92f7bddc114  nfs-utils-2.6.4.tar.xz
+94d7ba23164660f1da9298494dff75c57f5a300cb32b2922bc2226fcdaded7eaaa0c50a59a145ac7c75639d177558b5f5594fb1f03a50f60f4c577c93b135748  musl-getservbyport.patch
+f186a758a7e1e489920be8f7d3b957f358cbcfc158b0ebfe25d8558f54491a4732bfb3b7a3778bc70da5c186d6e6c0901c6c94b7c0475a659420429ee948025f  musl-stat64.patch
+c4fd642960fab82956dc1386a0209c7f66f7bc52dc855ad7004ba31c999933f1d0c66ac37f97b6db9548c0b6c799bd3918373789238338f9942ffafe42d0f186  include-unistd.patch
+d3d711c7f0a0c7112eb2738f399ddbc4998bd10774f00d37410d0b2f44253dab263772c1aecba55c27b1e33f083d404218e09a2f0834d1e0f5b612ec9fd3b34a  qts-shares.patch
+"

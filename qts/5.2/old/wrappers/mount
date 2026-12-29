@@ -1,0 +1,4 @@
+#!/bin/sh
+# mount of busybox.  "mount -l" only lists what is mounted.
+if [ "$*" = -l ]; then set --; fi
+exec @BIN@/busybox mount "$@"

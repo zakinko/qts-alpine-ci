@@ -1,0 +1,16 @@
+Extract into a directory through a symbolic link, as the tar 1.22 of QTS does.
+
+QTS makes /home and /usr links to the disk and then extracts archives that have
+these directories.  Since 1.27 GNU tar replaces such a link with a directory,
+which fills the root in RAM.
+
+--- a/src/tar.c
++++ b/src/tar.c
+@@ -2293,6 +2293,7 @@
+   subcommand_option = UNKNOWN_SUBCOMMAND;
+   archive_format = DEFAULT_FORMAT;
+   blocking_factor = DEFAULT_BLOCKING;
++  keep_directory_symlink_option = true;
+   record_size = DEFAULT_BLOCKING * BLOCKSIZE;
+   excluded = new_exclude ();
+   hole_detection = HOLE_DETECTION_DEFAULT;

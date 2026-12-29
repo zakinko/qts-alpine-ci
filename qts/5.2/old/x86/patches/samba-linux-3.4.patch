@@ -1,0 +1,46 @@
+--- a/source3/lib/util_sock.c
++++ b/source3/lib/util_sock.c
+@@ -291,7 +291,8 @@
+ #ifdef SO_REUSEPORT
+ 	ret = setsockopt(
+ 		sock, SOL_SOCKET, SO_REUSEPORT, (char *)&val, sizeof(val));
+-	if (ret == -1) {
++	/* Linux before 3.9 has no SO_REUSEPORT, SO_REUSEADDR has to do */
++	if (ret == -1 && errno != ENOPROTOOPT) {
+ 		ret = -errno;
+ 		DBG_DEBUG("setsockopt(SO_REUSEPORT) failed: %s\n",
+ 			  strerror(errno));
+--- a/source3/modules/vfs_default.c
++++ b/source3/modules/vfs_default.c
+@@ -1300,6 +1300,14 @@
+ 			   fsp_get_pathref_fd(dstfsp),
+ 			   smb_fname_dst->base_name,
+ 			   flags);
++	if (result == -1 && flags != 0 && errno == ENOSYS) {
++		/*
++		 * Linux before 3.15 has no renameat2(). glibc and
++		 * rep_renameat2() turn that into EINVAL, musl does not, and
++		 * the callers fall back on EINVAL only.
++		 */
++		errno = EINVAL;
++	}
+ 
+ 	END_PROFILE_X(syscall_renameat);
+ 	return result;
+--- a/source3/smbd/files.c
++++ b/source3/smbd/files.c
+@@ -58,10 +58,11 @@
+ 		goto fail;
+ 	}
+ 
+-	fsp->fsp_flags.use_ofd_locks = !lp_smbd_force_process_locks(SNUM(conn));
+-#ifndef HAVE_OFD_LOCKS
++	/*
++	 * Linux before 3.15 has no open file description locks. The check of
++	 * configure tells about the kernel of the build host only.
++	 */
+ 	fsp->fsp_flags.use_ofd_locks = false;
+-#endif
+ 
+ 	fh_set_refcount(fsp->fh, 1);
+ 	fsp_set_fd(fsp, -1);

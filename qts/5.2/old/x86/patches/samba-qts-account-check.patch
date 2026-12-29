@@ -1,0 +1,69 @@
+The privileges and expiry dates of QTS, which the smbd of QNAP asked.
+
+Without this a user who may not use SMB, or whose account has expired, gets in.
+
+--- a/source3/auth/pampass.c
++++ b/source3/auth/pampass.c
+@@ -888,9 +888,61 @@
+ 
+ #else
+ 
+-/* If PAM not used, no PAM restrictions on accounts. */
++/*
++ * QTS keeps in its own databases which user may use which service, and when an
++ * account or a password expires.  Its smbd asked the programs below, so ask
++ * them here, which every way of logging on passes.  0 means yes.  A program
++ * that is missing, fails or does not answer keeps the user out.
++ */
++static const struct {
++	const char *command;
++	NTSTATUS denied;
++} qts_checks[] = {
++	{ "/sbin/appriv -C -u %u -S1", NT_STATUS_ACCESS_DENIED },
++	{ "/sbin/user_expiry -C -A -u %u", NT_STATUS_ACCOUNT_EXPIRED },
++	{ "/sbin/user_expiry -C -P -u %u", NT_STATUS_PASSWORD_EXPIRED },
++};
++
++static int qts_run(const char *command, uid_t uid)
++{
++	char *cmd = NULL;
++	int ret = -1;
++
++	cmd = talloc_strdup(talloc_tos(), "/alp/bin/busybox timeout -k 1 4 ");
++	talloc_asprintf_addbuf(&cmd, command, (unsigned int)uid);
++	if (cmd != NULL) {
++		become_root();
++		ret = smbrun(cmd, NULL, NULL);
++		unbecome_root();
++	}
++	TALLOC_FREE(cmd);
++	return ret;
++}
++
+ NTSTATUS smb_pam_accountcheck(const char *user, const char *rhost)
+ {
++	struct passwd *pw = Get_Pwnam_alloc(talloc_tos(), user);
++	size_t i;
++
++	if (pw == NULL) {
++		return NT_STATUS_NO_SUCH_USER;
++	}
++
++	for (i = 0; i < ARRAY_SIZE(qts_checks); i++) {
++		int ret = qts_run(qts_checks[i].command, pw->pw_uid);
++
++		if (ret != 0) {
++			DBG_NOTICE("%s is not let in, check %zu: %d\n",
++				   user, i, ret);
++			TALLOC_FREE(pw);
++			return qts_checks[i].denied;
++		}
++	}
++
++	/* The home of a domain user is made at the first logon. */
++	(void)qts_run("/sbin/create_home -q %u", pw->pw_uid);
++
++	TALLOC_FREE(pw);
+ 	return NT_STATUS_OK;
+ }
+ 

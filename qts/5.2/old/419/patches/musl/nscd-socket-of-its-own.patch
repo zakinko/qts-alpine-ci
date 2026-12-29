@@ -1,0 +1,19 @@
+The glibc of QTS asks /var/run/nscd/socket too, and takes "no such user" as the
+last word.  The nscd of musl knows only the users of a domain, so with one
+socket for both the programs of QNAP would not find admin.
+
+--- a/src/passwd/nscd_query.c
++++ b/src/passwd/nscd_query.c
+@@ -9,10 +9,10 @@
+ 
+ static const struct {
+ 	short sun_family;
+-	char sun_path[21];
++	char sun_path[19];
+ } addr = {
+ 	AF_UNIX,
+-	"/var/run/nscd/socket"
++	"/var/run/nscd/musl"
+ };
+ 
+ FILE *__nscd_query(int32_t req, const char *key, int32_t *buf, size_t len, int *swap)

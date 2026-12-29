@@ -1,0 +1,14 @@
+#!/bin/sh
+#
+# rsync of Alpine. The backup between two QNAP (remote replication) uses a login and
+# a listing of its own, which only the rsync of QTS speaks: --qnap-mode, --sever-mode
+# (as QTS spells it), --password and --qnap-bwlimit. Those calls go to that one.
+
+for a; do
+	case $a in
+	--)	break;;
+	--qnap-*|--sever-mode|--sever-mode=*|--password|--password=*)
+		exec /usr/bin/rsync.qnap "$@";;
+	esac
+done
+exec /alp/usr/bin/rsync "$@"

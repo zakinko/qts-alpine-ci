@@ -1,0 +1,42 @@
+# 7zip of Alpine with RAR, which File Station unpacks with 7z too.  Alpine
+# leaves it out because of its licence.
+pkgname=7zip-qts
+pkgver=26.06
+_pkgver=2606
+pkgrel=0
+pkgdesc="File archiver with a high compression ratio, for QTS"
+url="https://7-zip.org/"
+arch="all"
+license="LGPL-2.0-only AND LicenseRef-unRAR"
+makedepends="make"
+source="https://github.com/ip7z/7zip/releases/download/$pkgver/7z$_pkgver-src.tar.xz
+	7-zip-flags.patch
+	7-zip-musl.patch
+	"
+builddir="$srcdir"
+
+prepare() {
+	# the files have CR LF
+	for p in flags musl; do
+		patch -s -p1 --binary -i "$srcdir/7-zip-$p.patch"
+	done
+}
+
+build() {
+	cd CPP/7zip/Bundles/Alone2
+	mkdir -p b/g
+	LDFLAGS="$LDFLAGS -static-libstdc++ -static-libgcc"
+	make -f ../../cmpl_gcc.mak \
+		CC="${CC:-cc} $CFLAGS $LDFLAGS -D_GNU_SOURCE" \
+		CXX="${CXX:-c++} $CXXFLAGS $LDFLAGS -D_GNU_SOURCE"
+}
+
+package() {
+	install -Dm755 CPP/7zip/Bundles/Alone2/b/g/7zz "$pkgdir"/usr/bin/7zz
+}
+
+sha512sums="
+fba4d4b8630d2501fd53a1709231623a1a5d365128eb084ca8ab9aa9f9e04dccf8d97bc47ef50e63a7cf1281e677c43c47c2ee70a706dc67d3def9cfb1761bea  7z2606-src.tar.xz
+1bacb622842e48b12e7d0557b2cae11aa2a51119308857bfd3479e11d13410b7bbde2fdee74a3645459cf2ca9a9a98c56bde82beee79ec59a46a2f406f7310f5  7-zip-flags.patch
+dd5c38548c348a850d6e82ed42ba2bdc4b9e363fa946e67158a1f042179d8155a8837c89d732f748ffd1ba948bf2b7cd456f6db50e122ebbd7ba9c8a1cd7b04b  7-zip-musl.patch
+"

@@ -1,0 +1,13 @@
+QTS 4.2 has no user_expiry: its smbd asked only appriv.
+
+--- a/source3/auth/pampass.c
++++ b/source3/auth/pampass.c
+@@ -899,8 +899,6 @@
+ 	NTSTATUS denied;
+ } qts_checks[] = {
+ 	{ "/sbin/appriv -C -u %u -S1", NT_STATUS_ACCESS_DENIED },
+-	{ "/sbin/user_expiry -C -A -u %u", NT_STATUS_ACCOUNT_EXPIRED },
+-	{ "/sbin/user_expiry -C -P -u %u", NT_STATUS_PASSWORD_EXPIRED },
+ };
+ 
+ static int qts_run(const char *command, uid_t uid)

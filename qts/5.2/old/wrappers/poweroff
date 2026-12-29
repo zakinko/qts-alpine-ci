@@ -1,0 +1,37 @@
+#!/bin/sh
+# poweroff, reboot and halt of busybox, with what QNAP has added to its own.
+#
+# They leave a file behind that tells rcK which of the two it is.
+#
+# genpowerfail.sh calls "poweroff -d +SECONDS" when the UPS reports a power
+# failure, and kills it by the name when the power is back.  busybox does not
+# take the plus sign, so the wait is here, and it stays under the name of this
+# script.  The file is made after the wait: a shutdown that was called off
+# must not leave it.
+
+name=${0##*/}
+
+# seconds text: the number, or nothing when it is not one
+seconds()
+{
+	local n=${1#+}
+	case $n in
+	''|*[!0-9]*)	return 1 ;;
+	esac
+	printf '%s\n' "$n"
+}
+
+delay=
+case ${1:-} in
+-d)	delay=$(seconds "${2:-}") || { echo "$name: bad delay" >&2; exit 1; }
+	shift 2 ;;
+-d*)	delay=$(seconds "${1#-d}") || { echo "$name: bad delay" >&2; exit 1; }
+	shift ;;
+esac
+[ -z "$delay" ] || /bin/sleep "$delay"
+
+case $name in
+reboot)		/bin/touch /var/qfunc/reboot 2>/dev/null ;;
+poweroff)	/bin/touch /var/qfunc/poweroff 2>/dev/null ;;
+esac
+exec @BIN@/busybox "$name" "$@"

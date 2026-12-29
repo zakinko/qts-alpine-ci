@@ -1,0 +1,4 @@
+#!/bin/sh
+# applet W NAME: is it in the busybox of Alpine?
+"$1/run-arm" "$1/ar/bin/busybox" --list | grep -qxF -- "$2" ||
+    { echo "busybox of Alpine has no $2" >&2; exit 1; }

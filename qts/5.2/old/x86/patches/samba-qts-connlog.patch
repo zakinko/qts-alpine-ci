@@ -1,0 +1,329 @@
+The connection log of QTS, which the smbd of QNAP wrote.
+
+QTS shows it in the management pages, and blocks an address after too many
+failed logons that it reads there.  The message goes to the queue of
+qLogEngined, as SendConnToLogEngine() of libuLinux_Util sends it.
+
+--- a/lib/param/loadparm.c
++++ b/lib/param/loadparm.c
+@@ -1992,7 +1992,7 @@
+ 
+ 
+ /*
+- * QTS writes these two without a prefix.  Keep them as "qts:NAME", which
++ * QTS writes these without a prefix.  Keep them as "qts:NAME", which
+  * lp_parm_bool() can read.
+  */
+ static const char *qts_map_parameter(const char *name)
+@@ -2002,6 +2002,9 @@
+ 	}
+ 	if (strwicmp(name, "recycle bin administrators only") == 0) {
+ 		return "qts:recycle bin administrators only";
++	}
++	if (strwicmp(name, "conn log") == 0) {
++		return "qts:conn log";
+ 	}
+ 	return name;
+ }
+--- a/source3/auth/auth.c
++++ b/source3/auth/auth.c
+@@ -328,6 +328,12 @@
+ 				 &sid,
+ 				 NULL /* client_audit_info */,
+ 				 NULL /* server_audit_info */);
++	qts_connlog(0,
++		    QTS_LOG_LOGIN,
++		    user_info->client.account_name,
++		    user_info->remote_host,
++		    user_info->workstation_name,
++		    "---");
+ 
+ 	DEBUG(server_info->guest ? 5 : 2,
+ 	      ("check_ntlm_password:  %sauthentication for user "
+@@ -365,6 +371,12 @@
+ 				 NULL,
+ 				 NULL /* client_audit_info */,
+ 				 NULL /* server_audit_info */);
++	qts_connlog(1,
++		    QTS_LOG_LOGIN_FAILED,
++		    user_info->client.account_name,
++		    user_info->remote_host,
++		    user_info->workstation_name,
++		    "---");
+ 
+ 	ZERO_STRUCTP(pserver_info);
+ 
+--- a/source3/auth/wscript_build
++++ b/source3/auth/wscript_build
+@@ -20,7 +20,8 @@
+                    source='''auth.c
+                    user_krb5.c
+                    auth_ntlmssp.c
+-                   auth_generic.c''',
++                   auth_generic.c
++                   qts_connlog.c''',
+                    deps='''PLAINTEXT_AUTH SLCACHE DCUTIL TOKEN_UTIL AUTH_COMMON libcli_netlogon3 samba-hostconfig MESSAGING''',
+                    private_library=True)
+ 
+--- a/source3/auth/proto.h
++++ b/source3/auth/proto.h
+@@ -429,6 +429,24 @@
+ 				bool mapped_to_guest, bool username_was_mapped,
+ 				struct auth_session_info **session_info);
+ 
++/* The following definitions come from auth/qts_connlog.c  */
++
++struct tsocket_address;
++enum qts_log_action {
++	QTS_LOG_DELETE = 1,
++	QTS_LOG_READ = 2,
++	QTS_LOG_WRITE = 3,
++	QTS_LOG_MKDIR = 5,
++	QTS_LOG_RENAME = 8,
++	QTS_LOG_LOGIN_FAILED = 9,
++	QTS_LOG_LOGIN = 10,
++	QTS_LOG_MOVE = 14,
++	QTS_LOG_CREATE = 15,
++};
++void qts_connlog(int level, enum qts_log_action action, const char *user,
++		 const struct tsocket_address *remote, const char *computer,
++		 const char *resource);
++
+ /* The following definitions come from auth/auth_samba4.c  */
+ 
+ NTSTATUS auth_samba4_init(TALLOC_CTX *mem_ctx);
+--- a/source3/smbd/close.c
++++ b/source3/smbd/close.c
+@@ -703,6 +703,7 @@
+ 			     FILE_NOTIFY_CHANGE_FILE_NAME,
+ 			     fsp->fsp_name,
+ 			     lease);
++		qts_connlog_file(conn, QTS_LOG_DELETE, fsp->fsp_name, NULL);
+ 	}
+ 
+ 	return status;
+@@ -1348,6 +1349,7 @@
+ 			     FILE_NOTIFY_CHANGE_DIR_NAME,
+ 			     fsp->fsp_name,
+ 			     lease);
++		qts_connlog_file(conn, QTS_LOG_DELETE, fsp->fsp_name, NULL);
+ 	}
+ 
+ close_fd:
+--- a/source3/smbd/open.c
++++ b/source3/smbd/open.c
+@@ -35,6 +35,7 @@
+ #include "../librpc/gen_ndr/ioctl.h"
+ #include "passdb/lookup_sid.h"
+ #include "auth.h"
++#include "source3/lib/substitute.h"
+ #include "serverid.h"
+ #include "messages.h"
+ #include "source3/lib/dbwrap/dbwrap_watch.h"
+@@ -6750,6 +6751,90 @@
+ 	return NT_STATUS_OK;
+ }
+ 
++static const char *qts_connlog_path(const char *path)
++{
++	return strncmp(path, "./", 2) == 0 ? path + 2 : path;
++}
++
++static const char *qts_connlog_last(const char *path)
++{
++	const char *p = strrchr(path, '/');
++
++	return p == NULL ? path : p + 1;
++}
++
++/*
++ * A line for the connection log of QTS about a file: SHARE/PATH, or
++ * SHARE/PATH -> SHARE/PATH for a rename, where SHARE is the directory of the
++ * share.  A rename that keeps the last name is a move.
++ */
++void qts_connlog_file(struct connection_struct *conn,
++		      int action,
++		      const struct smb_filename *smb_fname,
++		      const struct smb_filename *smb_fname_dst)
++{
++	const char *share = strrchr(conn->connectpath, '/');
++	const char *src = qts_connlog_path(smb_fname->base_name);
++	const char *dst = NULL;
++	char *resource = NULL;
++
++	if (!lp_parm_bool(GLOBAL_SECTION_SNUM, "qts", "conn log", false)) {
++		return;
++	}
++	if (share == NULL || is_named_stream(smb_fname) ||
++	    strcmp(src, ".") == 0) {
++		return;
++	}
++	share++;
++	if (smb_fname_dst == NULL) {
++		resource = talloc_asprintf(talloc_tos(), "%s/%s", share, src);
++	} else {
++		dst = qts_connlog_path(smb_fname_dst->base_name);
++		resource = talloc_asprintf(talloc_tos(), "%s/%s -> %s/%s",
++					   share, src, share, dst);
++		if (strcmp(qts_connlog_last(src), qts_connlog_last(dst)) == 0) {
++			action = QTS_LOG_MOVE;
++		}
++	}
++	if (resource == NULL) {
++		return;
++	}
++	qts_connlog(0,
++		    action,
++		    conn->session_info->unix_info->unix_name,
++		    conn->sconn->remote_address,
++		    get_remote_machine_name(),
++		    resource);
++	TALLOC_FREE(resource);
++}
++
++/* Opening a file counts as writing or reading it; opening a directory not. */
++static void qts_connlog_open(struct connection_struct *conn,
++			     const struct smb_request *req,
++			     const struct files_struct *fsp,
++			     int info)
++{
++	/* An open of smbd itself, such as the one for the ACL of a share. */
++	if (req == NULL) {
++		return;
++	}
++	if (fsp->fsp_flags.is_directory) {
++		if (info == FILE_WAS_CREATED) {
++			qts_connlog_file(conn, QTS_LOG_MKDIR, fsp->fsp_name,
++					 NULL);
++		}
++		return;
++	}
++	if (info == FILE_WAS_CREATED) {
++		qts_connlog_file(conn, QTS_LOG_CREATE, fsp->fsp_name, NULL);
++	}
++	if (fsp->access_mask & (FILE_WRITE_DATA | FILE_APPEND_DATA)) {
++		qts_connlog_file(conn, QTS_LOG_WRITE, fsp->fsp_name, NULL);
++	} else if (fsp->access_mask & FILE_READ_DATA) {
++		qts_connlog_file(conn, QTS_LOG_READ, fsp->fsp_name, NULL);
++	}
++}
++
+ NTSTATUS create_file_default(connection_struct *conn,
+ 			     struct smb_request *req,
+ 			     struct files_struct *dirfsp,
+@@ -6886,6 +6971,7 @@
+ 	if (!NT_STATUS_IS_OK(status)) {
+ 		goto fail;
+ 	}
++	qts_connlog_open(conn, req, fsp, info);
+ 
+  done:
+ 	DEBUG(10, ("create_file: info=%d\n", info));
+--- a/source3/smbd/proto.h
++++ b/source3/smbd/proto.h
+@@ -710,6 +710,10 @@
+ 				 uint32_t current_state,
+ 				 uint16_t lease_version,
+ 				 uint16_t lease_epoch);
++void qts_connlog_file(struct connection_struct *conn,
++		      int action,
++		      const struct smb_filename *smb_fname,
++		      const struct smb_filename *smb_fname_dst);
+ NTSTATUS create_file_default(connection_struct *conn,
+ 			     struct smb_request *req,
+ 			     struct files_struct *dirfsp,
+--- a/source3/smbd/smb2_reply.c
++++ b/source3/smbd/smb2_reply.c
+@@ -1750,6 +1750,10 @@
+ 			      fsp,
+ 			      old_fname,
+ 			      smb_fname_dst);
++		qts_connlog_file(conn,
++				 QTS_LOG_RENAME,
++				 old_fname,
++				 smb_fname_dst);
+ 
+ 		TALLOC_FREE(old_fname);
+ 		status = NT_STATUS_OK;
+--- /dev/null
++++ b/source3/auth/qts_connlog.c
+@@ -0,0 +1,79 @@
++/*
++   Unix SMB/CIFS implementation.
++   The connection log of QTS
++
++   This program is free software; you can redistribute it and/or modify
++   it under the terms of the GNU General Public License as published by
++   the Free Software Foundation; either version 3 of the License, or
++   (at your option) any later version.
++
++   This program is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++   GNU General Public License for more details.
++
++   You should have received a copy of the GNU General Public License
++   along with this program.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#include "includes.h"
++#include "auth.h"
++#include "../lib/tsocket/tsocket.h"
++#include <sys/ipc.h>
++#include <sys/msg.h>
++
++#define QTS_LOG_KEY	1002	/* the message queue of qLogEngined */
++#define QTS_LOG_CONN	2	/* the type of the message */
++#define QTS_LOG_SAMBA	1	/* the service */
++
++/* What qLogEngined, a 32 bit program, reads.  The unnamed parts stay zero. */
++struct qts_log_msg {
++	long mtype;
++	char unused1[1348];
++	int32_t level;		/* 1352 */
++	char unused2[44];
++	char user[65];		/* 1400 */
++	char addr[65];
++	char computer[65];
++	char resource[1025];
++	int32_t service;	/* 2620 */
++	int32_t action;
++};
++_Static_assert(offsetof(struct qts_log_msg, level) == 1352 &&
++	       sizeof(struct qts_log_msg) == 2628, "layout of qLogEngined");
++
++/*
++ * One line for the connection log of QTS, which also counts the failed logons
++ * of an address and blocks it.  A queue that is full or not there loses the
++ * line: a client never waits for the log.
++ */
++void qts_connlog(int level, enum qts_log_action action, const char *user,
++		 const struct tsocket_address *remote, const char *computer,
++		 const char *resource)
++{
++	struct qts_log_msg msg = {
++		.mtype = QTS_LOG_CONN,
++		.level = level,
++		.service = QTS_LOG_SAMBA,
++		.action = action,
++	};
++	char *addr = NULL;
++	int id = msgget(QTS_LOG_KEY, 0);
++
++	if (id == -1) {
++		return;
++	}
++	addr = tsocket_address_inet_addr_string(remote, talloc_tos());
++	if (addr == NULL) {
++		return;
++	}
++	strlcpy(msg.user, user != NULL && user[0] != '\0' ? user : "guest",
++		sizeof(msg.user));
++	strlcpy(msg.addr, addr, sizeof(msg.addr));
++	strlcpy(msg.computer, computer != NULL ? computer : "",
++		sizeof(msg.computer));
++	strlcpy(msg.resource, resource, sizeof(msg.resource));
++	TALLOC_FREE(addr);
++
++	(void)msgsnd(id, &msg, sizeof(msg) - sizeof(msg.mtype), IPC_NOWAIT);
++}

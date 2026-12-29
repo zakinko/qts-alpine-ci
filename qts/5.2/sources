@@ -1,0 +1,10 @@
+ci/qts/programs.sh
+old/419/aports
+old/419/patches
+old/x31/aports
+old/x31/build/aport.sh
+old/x31/build/musl.sh
+old/x31/build/packages.sh
+old/x86/nfs
+old/x86/ntlm
+old/x86/patches

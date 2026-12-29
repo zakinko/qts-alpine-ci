@@ -1,0 +1,124 @@
+The recycle bin of QTS, which was in the smbd of QNAP.
+
+QTS writes "recycle bin" and "recycle bin administrators only" into each share
+of smb.conf.  Read them as parametric options, turn vfs_recycle on with the
+first, and hide the recycle bin from users outside the group administrators
+(gid 0) with the second.
+
+--- a/lib/param/loadparm.c
++++ b/lib/param/loadparm.c
+@@ -1991,6 +1991,21 @@
+ }
+ 
+ 
++/*
++ * QTS writes these two without a prefix.  Keep them as "qts:NAME", which
++ * lp_parm_bool() can read.
++ */
++static const char *qts_map_parameter(const char *name)
++{
++	if (strwicmp(name, "recycle bin") == 0) {
++		return "qts:recycle bin";
++	}
++	if (strwicmp(name, "recycle bin administrators only") == 0) {
++		return "qts:recycle bin administrators only";
++	}
++	return name;
++}
++
+ bool lpcfg_do_global_parameter(struct loadparm_context *lp_ctx,
+ 			       const char *pszParmName, const char *pszParmValue)
+ {
+@@ -1998,6 +2013,7 @@
+ 	void *parm_ptr;
+ 
+ 	if (parmnum < 0) {
++		pszParmName = qts_map_parameter(pszParmName);
+ 		if (strchr(pszParmName, ':')) {
+ 			return lp_do_parameter_parametric(lp_ctx, NULL, pszParmName, pszParmValue, 0);
+ 		}
+@@ -2038,6 +2054,7 @@
+ 	int parmnum = lpcfg_map_parameter(pszParmName);
+ 
+ 	if (parmnum < 0) {
++		pszParmName = qts_map_parameter(pszParmName);
+ 		if (strchr(pszParmName, ':')) {
+ 			return lp_do_parameter_parametric(lp_ctx, service, pszParmName, pszParmValue, 0);
+ 		}
+--- a/source3/modules/vfs_recycle.c
++++ b/source3/modules/vfs_recycle.c
+@@ -101,6 +101,10 @@
+ 	/* shouldn't we allow absolute path names here? --metze */
+ 	/* Yes :-). JRA. */
+ 	trim_char(repository, '\0', '/');
++	/* QTS turns the recycle bin on for each share. */
++	if (!lp_parm_bool(SNUM(handle->conn), "qts", "recycle bin", false)) {
++		repository[0] = '\0';
++	}
+ 	config->repository = repository;
+ 
+ 	config->keeptree = lp_parm_bool(SNUM(handle->conn),
+--- a/source3/smbd/uid.c
++++ b/source3/smbd/uid.c
+@@ -179,6 +179,46 @@
+ 	return NT_STATUS_OK;
+ }
+ 
++/*
++ * "recycle bin administrators only" of QTS: the recycle bin is a veto file for
++ * everybody else.  The group administrators of QTS is gid 0.
++ */
++static bool qts_recycle_bin_denied(int snum,
++				   const struct security_unix_token *token)
++{
++	uint32_t i;
++
++	if (!lp_parm_bool(snum, "qts", "recycle bin administrators only",
++			  false)) {
++		return false;
++	}
++	/* The user who logged on, before "force user". */
++	if (token->uid == 0 || token->gid == 0) {
++		return false;
++	}
++	for (i = 0; i < token->ngroups; i++) {
++		if (token->groups[i] == 0) {
++			return false;
++		}
++	}
++	return true;
++}
++
++/* "veto files" of a share, and the recycle bin where the user may not see it */
++static char *share_veto_files(const struct loadparm_substitution *lp_sub,
++			      int snum,
++			      const struct security_unix_token *token)
++{
++	char *veto = lp_veto_files(talloc_tos(), lp_sub, snum);
++
++	if (veto == NULL || !qts_recycle_bin_denied(snum, token)) {
++		return veto;
++	}
++	return talloc_asprintf(talloc_tos(), "%s/%s/", veto,
++			       lp_parm_const_string(snum, "recycle",
++						    "repository", "@Recycle"));
++}
++
+ struct scan_file_list_state {
+ 	TALLOC_CTX *mem_ctx;
+ 	const struct loadparm_substitution *lp_sub;
+@@ -364,9 +404,11 @@
+ 		};
+ 		int ret;
+ 
+-		ok = set_namearray(conn,
+-				   lp_veto_files(talloc_tos(), lp_sub, snum),
+-				   &ent->veto_list);
++		char *veto = share_veto_files(lp_sub, snum,
++					      session_info->unix_token);
++
++		ok = (veto != NULL) &&
++		     set_namearray(conn, veto, &ent->veto_list);
+ 		if (!ok) {
+ 			return false;
+ 		}

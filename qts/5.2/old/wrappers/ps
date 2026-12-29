@@ -1,0 +1,7 @@
+#!/bin/sh
+# ps of busybox, for scripts that ask the ps of QTS for a line width
+if [ "${1:-}" = --columns ]; then
+	shift
+	[ $# -eq 0 ] || shift
+fi
+exec @BIN@/busybox ps "$@"

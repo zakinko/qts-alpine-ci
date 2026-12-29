@@ -1,0 +1,92 @@
+The smbstatus of QTS 4.3.3 (Samba 4.4) has two columns more, the encryption and
+the signing, and -p has the dialect.  The formats are those in its smbstatus.
+Goes on top of samba-qts-smbstatus.patch.
+
+--- a/source3/utils/status.c
++++ b/source3/utils/status.c
+@@ -491,9 +491,23 @@
+ 	return talloc_strndup(mem_ctx, p, end != NULL ? end - p : strlen(p));
+ }
+ 
++static const char *qts_crypto(TALLOC_CTX *mem_ctx, const char *cipher,
++			      enum crypto_degree degree)
++{
++	const char *str = cipher;
++
++	if (degree == CRYPTO_DEGREE_ANONYMOUS) {
++		str = talloc_asprintf(mem_ctx, "anonymous(%s)", cipher);
++	} else if (degree == CRYPTO_DEGREE_PARTIAL) {
++		str = talloc_asprintf(mem_ctx, "partial(%s)", cipher);
++	}
++	return str != NULL ? str : "-";
++}
++
+ static void print_connection_qts(TALLOC_CTX *mem_ctx,
+ 				 const struct connections_data *crec,
+-				 char *server_id)
++				 char *server_id, const char *encryption,
++				 const char *signing)
+ {
+ 	time_t start = nt_time_to_unix(crec->start);
+ 	struct tm *tm = localtime(&start);
+@@ -504,16 +518,17 @@
+ 	if (tm != NULL) {
+ 		strftime(timestr, sizeof(timestr), "%a %b %e %H:%M:%S %Y", tm);
+ 	}
+-	d_printf("%s\t%s\t%s\t%s\t%s\t%s\n",
++	d_printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+ 		 crec->servicename, server_id, user != NULL ? user : "",
+-		 addr != NULL ? addr : "", crec->machine, timestr);
++		 addr != NULL ? addr : "", crec->machine, timestr, encryption,
++		 signing);
+ }
+ 
+ static int prepare_connections(struct traverse_state *state)
+ {
+ 	if (!state->json_output) {
+ 		/* always print header line */
+-		d_printf("\nService\tpid\tusername\tadderess\tmachine\tConnected at\n");
++		d_printf("\nService\tpid\tUsername\tAdderess\tMachine\tConnected at\tEncryption\tSigning\n");
+ 		d_printf("QNAP need start--------------------------------------\n");
+ 	} else {
+ 		add_section_to_json(state, "tcons");
+@@ -621,7 +636,11 @@
+ 
+ 	if (!state->json_output) {
+ 		print_connection_qts(tmp_ctx, crec,
+-				     server_id_str_buf(crec->pid, &tmp));
++				     server_id_str_buf(crec->pid, &tmp),
++				     qts_crypto(tmp_ctx, encryption,
++						encryption_degree),
++				     qts_crypto(tmp_ctx, signing,
++						signing_degree));
+ 	} else {
+ 		result = traverse_connections_json(state,
+ 						   crec,
+@@ -642,8 +661,8 @@
+ 	if (!state->json_output) {
+ 		/* always print header line */
+ 		d_printf("\nSamba version %s\n",samba_version_string());
+-		d_printf("PID     Username      Group         Machine                        \n");
+-		d_printf("-------------------------------------------------------------------\n");
++		d_printf("%-7s %-12s %-12s %-41s %-17s %-20s %-21s\n", "PID", "Username", "Group", "Machine", "Protocol Version", "Encryption", "Signing");
++		d_printf("----------------------------------------------------------------------------------------------------------------------------------------\n");
+ 	} else {
+ 		add_section_to_json(state, "sessions");
+ 	}
+@@ -799,9 +818,13 @@
+ 	if (!state->json_output) {
+ 		/* a session that is not logged in yet has no user */
+ 		if (session->uid != -1) {
+-			d_printf("%-7s %s  %s\n",
++			d_printf("%5s   %s  %s %-17s %-20s %-21s\n",
+ 				 server_id_str_buf(session->pid, &tmp),
+-				 uid_gid_str, machine_hostname);
++				 uid_gid_str, machine_hostname,
++				 session_dialect_str(session->connection_dialect),
++				 qts_crypto(tmp_ctx, encryption,
++					    encryption_degree),
++				 qts_crypto(tmp_ctx, signing, signing_degree));
+ 		}
+ 	} else {
+ 		result = traverse_sessionid_json(state,

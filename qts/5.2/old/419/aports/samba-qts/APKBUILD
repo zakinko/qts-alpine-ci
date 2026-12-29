@@ -1,0 +1,111 @@
+# Samba of Alpine for the places and the needs of QTS 4.x.
+#
+# The directories are those that "smbd -b" of QTS 4.3.3 prints (Samba 4.4).
+# Left out: Python and the domain controller, which need a Python for ARMv5,
+# and io_uring, which Linux 3.4 does not have.
+_samba=samba
+pkgname=samba-qts
+pkgver=4.23.15
+pkgrel=0
+pkgdesc="Samba in /usr/local/samba, for QTS"
+url="https://www.samba.org/"
+arch="all"
+license="GPL-3.0-or-later AND LGPL-3.0-or-later"
+options="!fhs !check"
+ldpath="/usr/local/samba/lib:/usr/local/samba/lib/private"
+makedepends_build="bison flex perl perl-parse-yapp python3 rpcgen qemu-arm"
+makedepends_host="acl-dev attr-dev gnutls-dev libtirpc-dev linux-headers
+	musl-nscd-dev openldap-dev popt-dev readline-dev zlib-dev"
+makedepends="$makedepends_build $makedepends_host"
+_patches="disable-compile-error-test.patch
+	ldb-tests.patch
+	musl_uintptr.patch
+	default-config.patch
+	sys-types-h.patch
+	samba-linux-3.4.patch
+	samba-qts-recycle-bin.patch
+	samba-qts-account-check.patch
+	samba-qts-connlog.patch
+	samba-qts-4.3-connlog-size.patch
+	samba-dcerpcd-slow-start.patch
+	samba-qts-homes.patch
+	samba-qts-smbpasswd.patch
+	samba-qts-uid.patch
+	samba-qts-smbstatus.patch
+	samba-qts-4.3-smbstatus.patch
+	samba-rpcd-slow-machine.patch"
+source="https://download.samba.org/pub/samba/stable/samba-$pkgver.tar.gz
+	$_patches"
+builddir="$srcdir/samba-$pkgver"
+
+build() {
+	local p=/usr/local/samba cross=
+	if [ "$CHOST" != "$CBUILD" ]; then
+		cross="--cross-compile --hostcc=gcc
+			--cross-execute=$srcdir/run"
+		printf '%s\n' '#!/bin/sh' \
+		    "exec qemu-arm -cpu arm926 -r 3.4.6 -L $CBUILDROOT \"\$@\"" > "$srcdir"/run
+		chmod 755 "$srcdir"/run
+	fi
+	./configure \
+		$cross \
+		--prefix=$p \
+		--sysconfdir=/etc/config \
+		--with-configdir=/etc/config \
+		--localstatedir=$p/var \
+		--with-lockdir=$p/var/lock \
+		--with-statedir=$p/var/lock \
+		--with-cachedir=$p/var/cache \
+		--with-piddir=$p/var/run \
+		--with-sockets-dir=$p/var/run \
+		--with-privatedir=$p/private \
+		--with-logfilebase=$p/var \
+		--with-modulesdir=$p/lib \
+		--with-shared-modules=idmap_ad,idmap_rid,idmap_ldap,idmap_hash,idmap_tdb2,vfs_acl_xattr,vfs_streams_depot,vfs_recycle,vfs_shadow_copy2,vfs_fruit,vfs_catia,vfs_full_audit,vfs_aio_pthread,!vfs_snapper \
+		--bundled-libraries=talloc,tdb,tevent,ldb \
+		--with-ads \
+		--with-acl-support \
+		--with-quotas \
+		--without-ad-dc \
+		--disable-python \
+		--disable-cups \
+		--disable-iprint \
+		--disable-avahi \
+		--without-gettext \
+		--without-gpgme \
+		--without-json \
+		--without-ldb-lmdb \
+		--without-libarchive \
+		--without-pam \
+		--without-systemd \
+		--without-winexe \
+		--disable-fault-handling
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/local/samba/include \
+	    "$pkgdir"/usr/local/samba/share/man \
+	    "$pkgdir"/usr/local/samba/lib/pkgconfig
+}
+sha512sums="
+50bb646220bc97dfc252f2395b11362a0d36acbb154113084ee0f9674b260160541caf57aa7a687cc351cd6f5bedc6ee9dbbea4ada89b6d5e156234490928578  samba-4.23.15.tar.gz
+ef26ef5d6e45c40e8752739cc5a7968a4b9371bb17a7b76fd69cde0b163956a70c893a482c72dc17ab1dd55b695f229b9250195cdca8cd50f75ba02d48058cb5  disable-compile-error-test.patch
+102469afc438985809543bf906655ddcbdb059455ab9dca301f7a2254f4740adfde4f8eed69c6b7a18a080b622d0a317cd34ef13d49d772543848ec605263fab  ldb-tests.patch
+4566f9d12acc5d7c1b735dceb3c408ce166f7f62c965f94be25bb081145059f287283bbe58e0355f03a4fe2d646931b898019b1cc4beea6999fb9b26f9d6fb0c  musl_uintptr.patch
+14666954aec4a0bc7a6730ba3a9afdbd4e27c083a038d9a1f5a033e4f0a42bc8408906612ea51f74bf743ff8a225242e54b0a518367fe526b110639bfbfdd071  default-config.patch
+6c4fccfc7d198f10b157a12c19309ee64494476de8f8c2060fa68232f5c773402803a0127c5938136045c6bfb59503e45268eb70eff4c9f8a4c98eac62cd810f  sys-types-h.patch
+db9a030b4d815c798fa00703c9d740757bb876373a925bd039fe0551d2736aad6ca22a5dc0cd53496c85721e6011e360eff014d58a438b87d1386a9505a101ff  samba-linux-3.4.patch
+dd608a2d0bb1058fe73898d6c718f137bf8e558f683fc70e53b9d47c4a751129abc17de8e0f651454f05a05bdac12569dc6609a46d1420042b61c61bc8425b63  samba-qts-recycle-bin.patch
+b69bdaec7065fd7222696931f11be664678a9146996dac5eb1274efac3adbced05246335708c8007904f8918c1e91b17715936096f1d38bc05b7193d5a1207b3  samba-qts-account-check.patch
+e09aaeb4feb00f1db00e6298d6a9c7b1024ba18fecdd9e258a96f9497a10b3d7544c71f01ede0fbc07259eb7729932ca0a45ef7484bb49cb3974afd4fed093f1  samba-qts-connlog.patch
+6a36781324bf72121870089cb406710190d21482436404dc8785d9fceedddf497ff183e11fecb74bc038e8d2f54897e56cd8ea523414b5f9b8a632ee4cd22bf9  samba-qts-4.3-connlog-size.patch
+5d934d3f80eda5452a51b3f13529cc3f0654cbe79f1d53778e61b2986713d90e3e02905dfe8ba9541834c110c197e81b1cc754e59a4a168581b3702e18707cec  samba-dcerpcd-slow-start.patch
+91e6e07584c1a04e1225c0a12368ecf4d5db927aa4b00dbb9038b08b109356e626751bb80e01c4c8f186feddf5c3c8771c15a7796ffc5e60937cddb41e6b32b0  samba-qts-homes.patch
+5fbebfa67decf6a06943e5cf44a96a245f92d66af927cb01648d4ac5c7b2ca65ddf0b3f1682204d08c60872c3bd2edcd3077b9222f23625b73f88f07a78ccd26  samba-qts-smbpasswd.patch
+a5e7124e5357b835b58bb3639b1aa94b02539b1aab91e8523f9e6bf4c533baac262797769a45a090ba56b76cc24873e96bfc7ebc538569d3d17b031f0c45bf23  samba-qts-uid.patch
+f3e3bd8e7b94e1813ef965615c7a2bbbd1fdee34ed578a92f7974f7170e3275c2dcb624270837f141cca638e4831eb5fafe8dead540f62cefa16e1d105889494  samba-qts-smbstatus.patch
+99c71f4e84865af5a0cea1839884133e051797836c3df8e49c20fd4630b9d93a0c10d52326995a13b1f869ca0923d46457291f1e0dfd5638f4dc81a083034c04  samba-qts-4.3-smbstatus.patch
+37f1f685f445b84a6f89196ea2e23500e4bfec9490776c7eb9303f033c15f90f044c404a40bac802a67ea3a84c15b74f714c566a0d191d072bc3da3c113e8f8d  samba-rpcd-slow-machine.patch
+"

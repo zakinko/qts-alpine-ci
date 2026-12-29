@@ -1,0 +1,49 @@
+The home of a user as the afp.conf of QTS 4.3.3 has it: the section is [home],
+not [homes], which is a share like the others there, and the user is "%u".
+
+--- a/libatalk/util/netatalk_conf.c
++++ b/libatalk/util/netatalk_conf.c
+@@ -694,8 +694,8 @@
+             if ((gr = getgrnam(p + 1)) && gmem(gr->gr_gid, obj->ngroups, obj->groups)) {
+                 EC_EXIT_STATUS(1);
+             }
+-        } else if (strcasecmp(p, name) == 0) {
+-            /* it's a user name */
++        } else if (strcasecmp(p, name) == 0 || strcmp(p, "%u") == 0) {
++            /* it's a user name, or the owner of the home, as QTS writes it */
+             EC_EXIT_STATUS(1);
+         }
+ 
+@@ -2346,6 +2346,10 @@
+         if (STRCMP(secname, ==, INISEC_HOMES)) {
+             p = getoption_str(obj->iniconfig, INISEC_HOMES, "home name", NULL, "$u's home");
+ 
++            if (strcmp(p, "%u") == 0) {
++                p = "$u";
++            }
++
+             if (strstr(p, "$u") == NULL) {
+                 LOG(log_warning, logtype_afpd, "home name must contain $u.");
+                 p = "$u's home";
+@@ -3154,6 +3158,10 @@
+     /* do variable substitution for volume name */
+     p = getoption_str(obj->iniconfig, INISEC_HOMES, "home name", NULL, "$u's home");
+ 
++    if (strcmp(p, "%u") == 0) {
++        p = "$u";
++    }
++
+     if (strstr(p, "$u") == NULL) {
+         p = "$u's home";
+     }
+--- a/include/atalk/iniparser_util.h
++++ b/include/atalk/iniparser_util.h
+@@ -28,7 +28,7 @@
+  **********************************************************************************************/
+ 
+ #define INISEC_GLOBAL "global"
+-#define INISEC_HOMES  "homes"
++#define INISEC_HOMES  "home"
+ 
+ #define INIPARSER_GETSTR(config, section, key, default) ({            \
+     char _option[MAXOPTLEN];                                          \

@@ -1,0 +1,30 @@
+# musl-nscd of Alpine with a patch, without its OpenRC script and pre-install
+pkgname=musl-nscd
+pkgver=1.2.1
+pkgrel=0
+pkgdesc="Implementation of nscd for nsswitch modules for musl"
+url="https://github.com/pikhq/musl-nscd"
+arch="all"
+options="!check"
+license="MIT"
+makedepends="bison flex"
+source="https://github.com/pikhq/musl-nscd/archive/v$pkgver.tar.gz
+	musl-nscd-eof.patch"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--localstatedir=/var
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+sha512sums="
+e5956c94ac4d78a205f6e03f9eed8647be9cac2b28edef59a58d5f709fe3de5c9ace9f124986062bde561c3451aea5edca9a4f921fd0af212ca0f74c7fbcf504  v1.2.1.tar.gz
+25773ea4f81ab5c3c6976f0cd13e2553a9b0a5ed78f23774709a9f2b989e5e754db3829b81ae87211653d75a846185b8371710b02fff2033be6b51d7b86bb79b  musl-nscd-eof.patch
+"

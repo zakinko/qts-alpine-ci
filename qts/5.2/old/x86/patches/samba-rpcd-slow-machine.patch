@@ -1,0 +1,52 @@
+On the TS-419 (ARMv5) each program of Samba needs seconds to start.  rpcd_classic
+asks rpcd_winreg, which starts then, and gives up after 10 seconds: there is no
+list of shares.  Give it a minute, and keep the two for an hour, so that only the
+first list has to wait (about 20 MB).
+
+The programs of QTS that say whether an account may log on took up to 3 seconds
+there, so 4 seconds are too few for them as well.
+
+--- a/source3/rpc_client/rpc_transport_tstream.c
++++ b/source3/rpc_client/rpc_transport_tstream.c
+@@ -535,7 +535,7 @@
+ 	}
+ 
+ 	state->stream = talloc_move(state, stream);
+-	state->timeout = 10000; /* 10 seconds. */
++	state->timeout = 60000; /* 60 seconds. */
+ 
+ 	if (tstream_is_smbXcli_np(state->stream)) {
+ 		result->trans_send = rpc_tstream_trans_send;
+--- a/source3/rpc_server/rpcd_classic.c
++++ b/source3/rpc_server/rpcd_classic.c
+@@ -142,7 +142,7 @@
+ 		argv,
+ 		"rpcd_classic",
+ 		5,
+-		60,
++		3600,
+ 		classic_interfaces,
+ 		classic_servers,
+ 		NULL);
+--- a/source3/rpc_server/rpcd_winreg.c
++++ b/source3/rpc_server/rpcd_winreg.c
+@@ -63,7 +63,7 @@
+ 		argv,
+ 		"rpcd_winreg",
+ 		5,
+-		60,
++		3600,
+ 		winreg_interfaces,
+ 		winreg_servers,
+ 		NULL);
+--- a/source3/auth/pampass.c
++++ b/source3/auth/pampass.c
+@@ -908,7 +908,7 @@
+ 	char *cmd = NULL;
+ 	int ret = -1;
+ 
+-	cmd = talloc_strdup(talloc_tos(), "/alp/bin/busybox timeout -k 1 4 ");
++	cmd = talloc_strdup(talloc_tos(), "/alp/bin/busybox timeout -k 1 30 ");
+ 	talloc_asprintf_addbuf(&cmd, command, (unsigned int)uid);
+ 	if (cmd != NULL) {
+ 		become_root();

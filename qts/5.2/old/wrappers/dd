@@ -1,0 +1,5 @@
+#!/bin/sh
+# dd of busybox, which reads a block from a pipe until it is full, as the dd of
+# QTS (busybox 1.01) does.  The installers of its apps cut their data out with
+# "cat | dd bs=1024 count=N" and lose some of it otherwise.
+exec @BIN@/busybox dd "$@" iflag=fullblock
