@@ -95,7 +95,7 @@ cp $old/patches/bash-qts-source-cwd.patch $old/patches/netatalk-qts.patch \
     $old/patches/netatalk-qts-binding.patch \
     $old/patches/netatalk-reload-at-once.patch $old/files/qts_binding.h \
     old/419/aports/netatalk-qts/qts-4.3-home.patch \
-    $old/patches/tar-keep-directory-symlink.patch $old/nfs/qts-shares.patch \
+    $old/patches/tar-keep-directory-symlink.patch $old/nfs/qts-shares.patch $old/nfs/bind-mount-exports.patch \
     $old/ntlm/qts_ntlm.h $old/pidof/pidof.c $s/
 aport samba-qts $old/patches/samba-*.patch $old/files/qts_binding.h
 aport proftpd-qts $old/ftp/* $old/ntlm/qts_ntlm.h $old/files/qts_binding.h
