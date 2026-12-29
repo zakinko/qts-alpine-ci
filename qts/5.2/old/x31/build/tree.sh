@@ -144,7 +144,8 @@ change link /mnt/ext/alp/usr/sbin/cnid_dbd /usr/sbin/cnid_dbd
 
 # SMB.  The module for the programs of glibc is linked with the one of QTS.
 mkdir -p nss
-CC="${CLANG:-clang} --target=armv7-alpine-linux-musleabihf --sysroot=$W/ar -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -mthumb -fuse-ld=lld -Qunused-arguments" \
+cc="${CLANG:-clang} --target=armv7-alpine-linux-musleabihf --sysroot=$W/ar -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -fuse-ld=lld -Qunused-arguments"
+CC="$cc -mthumb" \
 LIBGCC=$(ls ar/usr/lib/gcc/*/*/libgcc.a | head -n 1) SOCKDIR=/usr/local/samba/var/run/winbindd \
     sh "$old/x86/nss/build.sh" ar/src "$W/ird/lib" "$W/nss/libnss_winbind.so.2"
 sh "$here/samba.sh" "$W"
@@ -156,6 +157,19 @@ sed -i 's/^\(TGZ_LIST=".*\) samba4\.tbz /\1 /' $f
 # musl asks this one while the NAS is in a domain.  The wrappers and edit.py
 # find it under /alp/usr/sbin, on the disk.
 take n/ext usr/sbin/nscd
+
+# With LDAP it asks nslcd, by a module that it loads by its name.  Only the
+# library of QTS can read the password of the NAS for the server, so ldap_pass
+# is a program of glibc.
+take n/ext usr/sbin/nslcd usr/lib/libnss_ldap.so.2
+install -m 755 "$old/x86/nss/nslcd-qts" n/ext/alp/usr/sbin/
+$cc -marm -std=gnu11 -Os -Wall -Wextra -Werror -ffreestanding -nostdlib \
+    -no-pie -fno-pic -fno-stack-protector \
+    -Wl,-dynamic-linker,/lib/ld-linux-armhf.so.3 -Wl,--hash-style=sysv \
+    -Wl,--allow-shlib-undefined "$old/x86/nss/ldap_pass.c" \
+    r2/usr/lib/libuLinux_config.so.0.0 ird/lib/libc.so.6 \
+    -o n/ext/alp/usr/bin/ldap_pass
+ln -s /mnt/ext/alp/usr/bin/ldap_pass n/ird/alp/usr/bin/ldap_pass
 python3 -I "$here/edit.py" n/ird
 for f in nfs atalk.sh nsswitch.sh; do sh -n n/ird/etc/init.d/$f; done
 

@@ -5,8 +5,14 @@ The smbd of QNAP has things that ours does with a module or by another name.
 Each place has to be there as often as it says here, so a script that QNAP has
 changed is refused.
 """
+import os
 import re
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "../../419/build"))
+from scripts import smb
 
 # qnap_macea.so is of QNAP; fruit and streams_depot are enough for the streams.
 STREAMS = '''		[ -f ${VFS_MODULE_PATH}/qnap_macea.so ] &&
@@ -66,6 +72,7 @@ def main():
         sys.exit('smbedit.py: "vol size limit" is there %d times' % n)
     with open(path, 'w', encoding='latin-1', newline='') as f:
         f.write(text)
+    smb(path)
 
 
 main()

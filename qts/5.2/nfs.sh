@@ -19,7 +19,8 @@ qcli_sharedfolder -N sharename=$share Access=Enabled HostIP='*' Permission=rw \
     Squash=no_root_squash sid="$sid" > /dev/null
 qcli_networkservice -n nfsServerEnabled=Enabled nfsServerEnabledV3=Enabled \
     nfsServerEnabledV4=Enabled nfsServerEnabledV41=Enabled sid="$sid" > /dev/null
-head -c 5000000 /dev/urandom > data
+dd if=/dev/urandom of=data bs=100000 count=50 2> /dev/null
+[ "$(stat -c %s data)" -eq 5000000 ] || exit 1
 
 # the first writes with version 4 wait for the grace period of 90 seconds
 try()
@@ -43,4 +44,13 @@ for v in 3 4; do
 	done
 	[ $i -ge 20 ] || echo "NFS $v: written and read"
 done
+if [ $status != 0 ]; then
+	echo "== what the server has"
+	for key in Enable_NFS Enable_V3 Enable_V40 Enable_V41 Enable_V42; do
+		echo "$key: $(/sbin/getcfg NFS $key -d none)"
+	done
+	cat /proc/fs/nfsd/versions /proc/fs/nfsd/threads
+	grep -o "^\"*/share[^ ]*$share\"*.*" /etc/exports
+	pidof rpc.mountd nfsd rpcbind portmap
+fi
 exit $status

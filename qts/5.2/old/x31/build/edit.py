@@ -9,7 +9,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "../../419/build"))
-from scripts import change, nsswitch
+from scripts import change, ldap, nsswitch
 
 
 def main():
@@ -27,6 +27,7 @@ def main():
         (1, r"\[ -f /var/afpd3\.pid \] &&", "/bin/pidof afpd >/dev/null &&"),
     ])
     nsswitch(init)
+    ldap(init)
 
 
 main()

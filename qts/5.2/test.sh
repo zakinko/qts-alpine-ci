@@ -162,6 +162,8 @@ services()
 	if smb "$password"x > /dev/null 2>&1; then
 		fail "SMB with a wrong password"
 	fi
+	smb "$password" > /dev/null 2>&1	# writes $vm/auth again
+	list
 	{ printf "P='%s'\n" "$password"; cat "$here/nfs.sh"; } | guest 3600 ||
 	    fail "NFS"
 	say "NFS"
@@ -170,10 +172,35 @@ services()
 	guest 600 < "$here/memory.sh" || fail "memory"
 }
 
-# the last script of rcS
+# The list of the shares comes from samba-dcerpcd, not from smbd.  The one of
+# before the restart must not stay, see smb() in old/419/build/scripts.py.
+shares()
+{
+	smbclient -L //127.0.0.1 -p $smb -A "$vm/auth" -m SMB3 -t 120 | grep -q Public
+}
+
+list()
+{
+	until_ok 1200 "SMB: the list of the shares" shares
+	echo '/etc/init.d/smb.sh restart > /dev/null 2>&1' | guest 1800 ||
+	    fail "smb.sh restart"
+	until_ok 600 "SMB: the list, after smb.sh restart" shares
+	until_ok 600 "SMB: written and read" smb "$password"
+}
+
+# Neither the scripts of rcS run any more, nor services.sh, which hda_monitor
+# starts beside them when there is a volume: it writes the settings of NFS and of
+# the shares again.
 booted()
 {
-	echo '! ps | grep -q "[r]cS" && [ ! -e /tmp/booting ]' | guest 60
+	guest 120 <<-'E'
+	quiet()
+	{
+		[ ! -e /tmp/booting ] &&
+		    ! ps w | grep -q '[r]cS\|[s]ervices.sh start\|[i]nit_final'
+	}
+	quiet && sleep 30 && quiet
+	E
 }
 
 # the VM ends where the board would reset, then start it again
@@ -219,4 +246,6 @@ say "the volume is there"
 services
 restart
 services
+sh "$here/ldap.sh" "$vm" "$password" || fail "LDAP"
+say "LDAP"
 say "all passed"
