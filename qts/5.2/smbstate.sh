@@ -17,6 +17,13 @@ for p in /proc/[0-9]*; do
 	echo "${p#/proc/} < $parent $state $ticks $name: $(cat $p/wchan 2> /dev/null) $call," \
 	    "$(ls $p/fd 2> /dev/null | wc -l) files"
 done
+# the queues grow when nobody reads, and stay at 0 when nothing arrives
+echo "== the connections of clients: state, bytes to send and to read, twice"
+for i in 1 2; do
+	awk '$2 ~ /:01BD$/ && $4 != "0A" { print $4, $5 }' /proc/net/tcp /proc/net/tcp6
+	sleep 2
+done
+echo "min receivefile size: $(/sbin/getcfg global 'min receivefile size' -d none -f /etc/config/smb.conf)"
 echo "== the scripts of Samba and of the users"
 ps w | grep -o '[/]etc/init.d/[a-z0-9_]*\.sh [a-z_]*\|[s]amba4\.sh [a-z_]*' | sort | uniq -c
 grep -E '^(passwd|group|hosts):' /etc/nsswitch.conf

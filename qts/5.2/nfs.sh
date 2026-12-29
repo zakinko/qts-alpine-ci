@@ -81,6 +81,8 @@ if [ $status != 0 ]; then
 	done
 	cat /proc/fs/nfsd/versions /proc/fs/nfsd/threads
 	grep -o "^\"*/share[^ ]*$share\"*.*" /etc/exports
-	pidof rpc.mountd nfsd rpcbind portmap
+	for name in rpc.mountd rpc.idmapd rpc.statd portmap; do
+		echo "$name: $(pidof $name | wc -w) of them"
+	done
 fi
 exit $status

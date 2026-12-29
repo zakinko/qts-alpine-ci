@@ -215,6 +215,33 @@ list()
 	until_ok 600 "SMB: written and read" smb "$password"
 }
 
+# times WHAT: put and get the file six times, and print the seconds of each
+times()
+{
+	seconds=
+	for i in 1 2 3 4 5 6; do
+		from=$(date +%s)
+		smb "$password" > /dev/null 2>&1 && ok= || ok=" (fails)"
+		seconds="$seconds $(($(date +%s) - from))$ok"
+	done
+	say "SMB six times, $1:$seconds"
+}
+
+# QTS lets Samba take what a client writes with splice(), and has a switch for
+# it.  smbd has been seen waiting there for a client that waits too.  This only
+# measures; the switch is put back.
+splice()
+{
+	times "as it is"
+	echo '/sbin/setcfg Samba SPLICE 0; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
+	    guest 1800 || fail "smb.sh restart"
+	until_ok 600 "SMB: written and read, without splice" smb "$password"
+	times "without splice"
+	echo '/sbin/setcfg -e Samba SPLICE; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
+	    guest 1800 || fail "smb.sh restart"
+	until_ok 600 "SMB: written and read, with splice again" smb "$password"
+}
+
 # Neither the scripts of rcS run any more, nor services.sh, which hda_monitor
 # starts beside them when there is a volume: it writes the settings of NFS and of
 # the shares again.
@@ -271,6 +298,7 @@ until_ok 7200 "login" login "$password"
     fail "the volume"
 say "the volume is there"
 services
+splice
 restart
 services
 sh "$here/ldap.sh" "$vm" "$password" || fail "LDAP"

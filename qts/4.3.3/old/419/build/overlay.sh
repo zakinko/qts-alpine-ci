@@ -18,7 +18,8 @@ for f in disable-forwarding-by-default.patch sshd-flavor.patch \
     disable-fzero-call-used-regs-used-on-ppc64le.patch; do
 	cp $M/openssh/$f $M/openssh-qts/
 done
-for f in musl-getservbyport.patch musl-stat64.patch include-unistd.patch; do
+for f in musl-getservbyport.patch musl-svcgssd-sysconf.patch \
+    musl-stat64.patch include-unistd.patch; do
 	cp $M/nfs-utils/$f $M/nfs-qts/
 done
 cp "$X"/../nfs/qts-shares.patch $M/nfs-qts/
