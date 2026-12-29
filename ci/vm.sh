@@ -40,17 +40,39 @@ guest()
 	python3 -I "$here/../guest.py" "$shell" "$1"
 }
 
-# until_ok SECONDS WHAT COMMAND...
-until_ok()
+# last: what the command of until_ok said last, names of errors only
+last()
+{
+	grep -o 'NT_STATUS_[A-Z_]*\|curl: ([0-9]*)\|Login failed\|[Cc]onnection [a-z ]*\|[Pp]ermission denied\|access denied\|timed out' \
+	    "$vm/last" | sort | uniq -c
+}
+
+# within SECONDS WHAT COMMAND...: 1 if the command has not worked by then
+within()
 {
 	limit=$(($(date +%s) + $1)) what=$2
 	shift 2
-	until "$@" > /dev/null 2>&1; do
+	until "$@" > "$vm/last" 2>&1; do
 		running || fail "the VM has gone while waiting for: $what"
-		[ "$(date +%s)" -lt $limit ] || fail "not in time: $what"
+		[ "$(date +%s)" -lt $limit ] || { last; return 1; }
 		sleep 10
 	done
 	say "$what"
+}
+
+# until_ok SECONDS WHAT COMMAND...
+until_ok()
+{
+	within "$@" || fail "not in time: $what"
+}
+
+# try SECONDS WHAT COMMAND...: the same, but go on and leave it in $failed, so
+# that one run shows everything
+try()
+{
+	within "$@" && return
+	say "FAILED, going on: $what"
+	failed="${failed:+$failed; }$what"
 }
 
 # down SECONDS COMMAND: a command that ends the VM

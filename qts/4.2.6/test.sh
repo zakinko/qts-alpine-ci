@@ -61,17 +61,19 @@ services()
 	refused login admin
 	[ -n "${user:-}" ] || new_user 1
 	user=yes
-	until_ok 600 "https" https
-	until_ok 600 "the web server" web
-	until_ok 600 "SMB: written and read" smb "$password"
-	until_ok 300 "SMB: the list of the shares" shares
+	failed=
+	try 300 "https" https
+	try 300 "the web server" web
+	try 300 "SMB: written and read" smb "$password"
+	try 300 "SMB: the list of the shares" shares
 	refused smb
-	until_ok 300 "FTP: written and read" ftp "$password"
+	try 300 "FTP: written and read" ftp "$password"
 	refused ftp
-	until_ok 300 "NFS: written and read" nfs
-	until_ok 300 "SSH" ssh admin
+	try 300 "NFS: written and read" nfs
+	try 300 "SSH" ssh admin
 	refused ssh
-	guest 300 < "$here/../services.sh" || fail "services"
+	guest 300 < "$here/../services.sh" || failed="$failed; services"
+	[ -z "$failed" ] || fail "$failed"
 	say "services"
 }
 

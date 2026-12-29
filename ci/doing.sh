@@ -32,3 +32,13 @@ for port in 80 8080 58080; do
 done
 echo "== segfaults: $(dmesg | grep -c segfault)"
 dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\]: segfault.* in \([^ []*\).*/\1 \2/p' | sort | uniq -c
+echo "== SMB and the user of the test"
+sed -n 's/^[[:space:]]*\([a-z ]* protocol *=.*\)/\1/p' /etc/config/smb.conf
+sed -n '/^\[Public\]/,/^\[[^P]/p' /etc/config/smb.conf |
+    grep -i '^ *\(valid users\|invalid users\|read list\|write list\|read only\|writable\)'
+grep -c '^tester:' /etc/passwd /etc/config/smbpasswd
+uid=$(sed -n 's/^tester:[^:]*:\([0-9]*\):.*/\1/p' /etc/passwd)
+if [ -n "$uid" ]; then
+	/sbin/appriv -C -u $uid -S1 > /dev/null 2>&1
+	echo "may use SMB: $? (0 is yes)"
+fi
