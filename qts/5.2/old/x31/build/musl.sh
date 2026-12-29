@@ -1,13 +1,13 @@
 #!/bin/sh
 # musl.sh OUT SYSROOT
-# The musl of Alpine for armv7 with the two patches that QTS 5.2 needs, made on
+# The musl of Alpine for armv7 with the three patches that QTS 5.2 needs, made on
 # any machine that has clang and lld.  OUT gets ld-musl-armhf.so.1.  SYSROOT is
 # an Alpine for armv7 with gcc and linux-headers in it; of the compiler only
 # libgcc.a is used.
 #
-# The kernel of QTS 5.2 (4.2.8) has getrandom, and its own system calls are
-# after the last one of upstream.  So the other patches of old/419 and old/x86
-# for musl, which are for 3.4, stay out.
+# The kernel of QTS 5.2 (4.2.8) has getrandom, and its own system calls are at
+# other numbers than those of 3.4.  So the patches of old/419 and old/x86 for
+# these two stay out.
 set -eu
 out=$1 sys=$2
 top=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -39,6 +39,7 @@ done
 for p in qts-own-library-path nscd-socket-of-its-own; do
 	patch -s -p1 -N -F0 -i "$top/old/419/patches/musl/$p.patch"
 done
+patch -s -p1 -N -F0 -i "$top/old/x31/patches/musl/qnap-syscall-numbers.patch"
 CC="${CLANG:-clang} --target=$t -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard" \
 AR=${LLVMAR:-llvm-ar} RANLIB=${LLVMRANLIB:-llvm-ranlib} LIBCC=$gcc \
 CFLAGS="-mthumb" \

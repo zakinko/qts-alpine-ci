@@ -1,0 +1,45 @@
+The 4.2.8 kernel of QNAP (QTS 5.2, ARMv7) has calls of its own at 450 to 455,
+where later kernels have other ones:
+
+	450 set_ipsec_rules		set_mempolicy_home_node
+	451 get_ipsec_vio_acc_list	cachestat
+	452 qnap_rmdir			fchmodat2
+	453 qnap_unlink			map_shadow_stack
+	454 qnap_find_filename		futex_wake
+	455 qsendfile64			futex_wait
+
+tar sets the mode of a directory with fchmodat and AT_SYMLINK_NOFOLLOW, and got
+EFAULT from qnap_rmdir instead of the ENOSYS that makes musl do it by /proc.
+
+--- a/src/misc/syscall.c
++++ b/src/misc/syscall.c
+@@ -1,5 +1,6 @@
+ #define _BSD_SOURCE
+ #include <unistd.h>
++#include <errno.h>
+ #include "syscall.h"
+ #include <stdarg.h>
+ 
+@@ -17,5 +18,8 @@
+ 	e=va_arg(ap, syscall_arg_t);
+ 	f=va_arg(ap, syscall_arg_t);
+ 	va_end(ap);
++	/* the kernel of QNAP has other calls at these numbers */
++	if (n >= SYS_set_mempolicy_home_node && n <= SYS_futex_wait)
++		return __syscall_ret(-ENOSYS);
+ 	return __syscall_ret(__syscall(n,a,b,c,d,e,f));
+ }
+--- a/src/stat/fchmodat.c
++++ b/src/stat/fchmodat.c
+@@ -7,9 +7,8 @@
+ {
+ 	if (!flag) return syscall(SYS_fchmodat, fd, path, mode);
+ 
+-	int ret = __syscall(SYS_fchmodat2, fd, path, mode, flag);
+-	if (ret != -ENOSYS) return __syscall_ret(ret);
+-
++	/* the kernel of QNAP removes a directory at the number of fchmodat2 */
++	int ret;
+ 	if (flag != AT_SYMLINK_NOFOLLOW)
+ 		return __syscall_ret(-EINVAL);
+ 
