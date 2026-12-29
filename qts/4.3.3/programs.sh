@@ -41,17 +41,21 @@ $o/ch su b -c "cd /o/aports/main/samba-qts && abuild unpack prepare" \
     > $W/log 2>&1 || { tail -n 20 $W/log; exit 1; }
 s=$(echo $o/aports/main/samba-qts/src/samba-[0-9]*/)
 p=/w/programs
-mkdir -p $p/samba-qts/src/lib/util $p/cc $W/gcc
+mkdir -p $p/samba-qts/src/lib/util $p/cc
 cp -R "${s}nsswitch" $p/samba-qts/src/
 cp "${s}lib/util/dlinklist.h" $p/samba-qts/src/lib/util/
 # abuild takes them out of the sysroot after each package
 apk extract -q --allow-untrusted --destination $p/cc \
     $o/pkgs/main/armel/musl-dev-[0-9]*.apk
 [ -s $p/cc/usr/include/stdio.h ]
+# gcc-armel, or gcc-pass2-armel, which has the same names, when it has none
 for f in $o/pkgs/main/x86_64/gcc-*armel-[0-9]*.apk; do
-	apk extract -q --allow-untrusted --destination $W/gcc "$f"
+	d=$W/gcc/${f##*/}
+	mkdir -p "$d"
+	apk extract -q --allow-untrusted --destination "$d" "$f"
+	find "$d" -name libgcc.a -exec cp {} $p/cc/ \;
+	[ ! -s $p/cc/libgcc.a ] || break
 done
-find $W/gcc -name libgcc.a -exec cp {} $p/cc/ \;
 [ -s $p/cc/libgcc.a ]
 for section in main community; do
 	mkdir -p $p/pkgs/$section
