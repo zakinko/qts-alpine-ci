@@ -18,8 +18,12 @@ on:
         description: the commit of qts-alpine-ci
         type: string
         default: main
+      official:
+        description: test the firmware of QNAP as it is, to compare with
+        type: boolean
+        default: false
 concurrency:
-  group: test-${{ inputs.model }}
+  group: test-${{ inputs.model }}${{ inputs.official && '-official' || '' }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -144,10 +148,12 @@ jobs:
         run: sh "$SRC/ci/alpine.sh" "$W" sh ci/qts/build.sh
       - name: test
         if: needs.programs.outputs.key
-        run: sh "$SRC/ci/qts/test.sh" "$W"
+        run: sh "$SRC/ci/qts/test.sh" "$W" ${{ inputs.official && 'official' || '' }}
       - name: remember that it has passed
+        if: ${{ !inputs.official }}
         run: echo "${{ needs.programs.outputs.state }}" > passed
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.official }}
         with:
           name: passed-${{ inputs.model }}-${{ needs.programs.outputs.state }}
           path: passed

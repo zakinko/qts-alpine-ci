@@ -7,6 +7,7 @@
 # second time it has to come up with what was set.
 
 set -eu
+[ $# -eq 1 ] || { echo "there is no test of the official firmware here" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 W=$1
 vm=$W/vm
