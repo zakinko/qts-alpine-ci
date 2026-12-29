@@ -8,6 +8,7 @@ set -eu
 ird=$1 conf=$2 out=$3 rootfs2=${4:-}
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+chmod 755 "$t"		# it becomes /
 mkdir -p "$t/etc/init.d" "$t/dev" "$t/root"
 cp "$ird/etc/$conf" "$t/etc/model.conf"
 [ -z "$rootfs2" ] || cp "$rootfs2" "$t/rootfs2.tgz"	# the NAND flash has it
@@ -20,9 +21,11 @@ rm -f /date
 root=/qts
 mkdir $root
 mount -t tmpfs -o mode=0755,size=400M none $root
-tar --exclude=./rootfs2.tgz --exclude=./qts --exclude=./init -cf - . |
+mount -t proc none /proc		# for the tar of Alpine, see tree.sh
+tar --one-file-system --exclude=./rootfs2.tgz --exclude=./qts --exclude=./init -cf - . |
     tar -xf - -C $root
 [ ! -f /rootfs2.tgz ] || tar xzf /rootfs2.tgz -C $root
+umount /proc
 for f in sysfs:sys devtmpfs:dev; do
 	mount -t ${f%:*} none $root/${f#*:}
 done

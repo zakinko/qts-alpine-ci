@@ -168,6 +168,16 @@ sed -i -e 's,/bin/tar xzf \(\${*[A-Z_]*}*[a-z_/.]*\) -O > ,/alp/bin/busybox unxz
     { echo "mountall has changed" >&2; exit 1; }
 install -m 755 "$here/../files/alp_ext.sh" n/ird/etc/init.d/
 
+# /init copies the initramfs into a tmpfs with tar.  To set the mode of a
+# directory, the tar of Alpine wants /proc; without it they all stay at 700.
+f=n/ird/init
+[ -d n/ird/proc ]
+sed -i 's,^tar -cf - \. | \(tar -xf - .*\)$,mount -t proc proc /proc\
+tar --one-file-system -cf - . | \1\
+umount /proc,' $f
+[ "$(grep -c '^tar --one-file-system' $f)" -eq 1 ] ||
+    { echo "init has changed" >&2; exit 1; }
+
 # the programs of Alpine keep their files in /run
 [ -e n/ird/run ] || ln -s var/run n/ird/run
 
