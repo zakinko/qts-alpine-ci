@@ -22,3 +22,8 @@ until grep -q ' /share/CACHEDEV1_DATA ' /proc/mounts && [ -d /share/Public/ ]; d
 	sleep 10
 done
 df -k /share/CACHEDEV1_DATA | tail -n 1
+# to compare with, when a later step does not find the volume
+qcli_volume -i sid="$sid" 2>&1 | sed "s/$sid/SID/g" |
+    grep -vi 'serial\|uuid' | head -n 20 | cut -c 1-160
+grep '^\[' /etc/volume.conf
+exit 0

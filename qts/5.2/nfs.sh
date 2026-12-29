@@ -14,8 +14,34 @@ sid=$(curl -s -m 60 --data-urlencode user=tester --data-urlencode pwd@pw \
 : > pw
 [ -n "$sid" ] || { echo "no login"; exit 1; }
 
-qcli_sharedfolder -s sharename=$share volumeID=1 sid="$sid" |
-    sed "s/$sid/SID/g"
+# what QTS says of the volumes, without the lines that may have a serial number
+volumes()
+{
+	echo "== the volumes, $(cut -d. -f1 /proc/uptime) s after the start"
+	qcli_volume -i sid="$sid" 2>&1 | sed "s/$sid/SID/g" |
+	    grep -vi 'serial\|uuid' | head -n 20 | cut -c 1-160
+	grep '^\[' /etc/volume.conf
+	grep -c ' /share/CACHEDEV1_DATA ' /proc/mounts
+}
+
+shared()
+{
+	[ -n "$(/sbin/getcfg $share path -f /etc/config/smb.conf)" ]
+}
+
+# The status of qcli_sharedfolder is lost in the pipe, so look for the share.
+# After a restart of the NAS it is there already.
+i=0
+until shared; do
+	qcli_sharedfolder -s sharename=$share volumeID=1 sid="$sid" |
+	    sed "s/$sid/SID/g"
+	shared && break
+	[ $i -ne 0 ] || volumes
+	i=$((i + 1))
+	[ $i -lt 20 ] || { volumes; echo "no share"; exit 1; }
+	sleep 15
+done
+[ $i -eq 0 ] || echo "the share is there after $i failures"
 qcli_sharedfolder -N sharename=$share Access=Enabled HostIP='*' Permission=rw \
     Squash=no_root_squash sid="$sid" | sed "s/$sid/SID/g"
 # qcli of 5.2 knows no versions but 4, so this asks as the page does
