@@ -14,11 +14,15 @@ sid=$(curl -s -m 60 --data-urlencode user=tester --data-urlencode pwd@pw \
 : > pw
 [ -n "$sid" ] || { echo "no login"; exit 1; }
 
-qcli_sharedfolder -s sharename=$share volumeID=1 sid="$sid" > /dev/null
+qcli_sharedfolder -s sharename=$share volumeID=1 sid="$sid" |
+    sed "s/$sid/SID/g"
 qcli_sharedfolder -N sharename=$share Access=Enabled HostIP='*' Permission=rw \
-    Squash=no_root_squash sid="$sid" > /dev/null
-qcli_networkservice -n nfsServerEnabled=Enabled nfsServerEnabledV3=Enabled \
-    nfsServerEnabledV4=Enabled nfsServerEnabledV41=Enabled sid="$sid" > /dev/null
+    Squash=no_root_squash sid="$sid" | sed "s/$sid/SID/g"
+# qcli of 5.2 knows no versions but 4, so this asks as the page does
+curl -s -o /dev/null -m 600 "$B/net/networkRequest.cgi?subfunc=nfs_srv&apply=1&chk_nfsserver=1&chk_nfsserver_v3=1&chk_nfsserver_v4=1&chk_nfsserver_v41=1&sid=$sid"
+for key in Enable_NFS Enable_V3 Enable_V40 Enable_V41; do
+	[ "$(/sbin/getcfg NFS $key -u -d none)" = TRUE ] || echo "NFS: $key is not on"
+done
 dd if=/dev/urandom of=data bs=100000 count=50 2> /dev/null
 [ "$(stat -c %s data)" -eq 5000000 ] || exit 1
 
