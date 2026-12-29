@@ -6,8 +6,13 @@ afp=$(/sbin/getcfg Appletalk Enable -u -d TRUE)
 for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-daemon; do
 	pids=$(pidof $name)
 	libc=
+	# one that has just started, or is about to end, has neither
 	for pid in $pids; do
-		if grep -q ld-musl /proc/$pid/maps; then libc=musl; else libc=glibc; fi
+		case $(grep -o '/ld-[a-z]*' /proc/$pid/maps 2> /dev/null) in
+		*/ld-musl*) libc=musl ;;
+		*/ld-*) libc=glibc ;;
+		*) continue ;;
+		esac
 		break
 	done
 	echo "$name: ${libc:-not there}"
