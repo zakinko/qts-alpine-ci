@@ -15,8 +15,9 @@ nice gzip -9nc "$o/ird" > "$o/initrd.boot"; rm "$o/ird"
 ( cd "$t/r" && find . ! -name . | sort ) > "$o/list"
 tar cf "$o/rootfs2.tar" -C "$t/r" --no-recursion --numeric-owner -T "$o/list"
 [ "$(tar tf "$o/rootfs2.tar" | wc -l)" = "$(wc -l < "$o/list")" ] || { echo "rootfs2 is not complete" >&2; exit 1; }
-# the unxz of busybox does not know the x86 filter
-nice xz --check=crc32 -6 -T1 < "$o/rootfs2.tar" > "$o/rootfs2.bz"
+# the unxz of busybox does not know the x86 filter. The 32 MB of dictionary save 1 MB of the partition,
+# which is nearly full, and are taken from the memory once at every start; the machines have 1 GB.
+nice xz --check=crc32 -T1 --lzma2=preset=6,dict=32MiB < "$o/rootfs2.tar" > "$o/rootfs2.bz"
 # with the program that has to do it on the machine
 chroot "$t/i" /alp/bin/busybox unxz -c < "$o/rootfs2.bz" | cmp - "$o/rootfs2.tar"
 rm "$o/rootfs2.tar" "$o/list"
