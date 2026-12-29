@@ -17,7 +17,7 @@ fi
 more=
 [ "${2:-}" != dev ] || more="acl-dev attr-dev bsd-compat-headers bstring-dev
     db-dev gnutls-dev iniparser-dev keyutils-dev libcap-dev libevent-dev
-    libgcrypt-dev libstdc++-dev libtirpc-dev musl-libintl musl-nscd-dev openldap-dev popt-dev
+    libgcrypt-dev libstdc++-dev libtirpc-dev musl-dev musl-libintl musl-nscd-dev openldap-dev popt-dev
     readline-dev sqlite-dev util-linux-dev zlib-dev"
 m=https://dl-cdn.alpinelinux.org/alpine/v3.25
 mkdir -p "$1/etc/apk/keys"

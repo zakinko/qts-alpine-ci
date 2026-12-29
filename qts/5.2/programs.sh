@@ -13,10 +13,17 @@ sh old/x31/build/packages.sh $W/ar dev > /dev/null
 sh old/x31/build/musl.sh $W/ldmusl $W/ar
 cp $W/ldmusl /w/programs/ldmusl
 mkdir -p /w/programs/pk
+# Try them all, so that one run shows everything that does not build.
+failed=
 for name in bash-qts tar-qts rpcbind-qts nfs-qts netatalk-qts musl-nscd \
     7zip-qts samba-qts; do
-	if ! sh old/x31/build/aport.sh $name $W/ar /w/programs/pk/$name > $W/log 2>&1; then
-		tail -n 40 $W/log
-		exit 1
-	fi
+	echo "-- $(date +%T) $name"
+	pk=/w/programs/pk/$name
+	sh old/x31/build/aport.sh $name $W/ar $pk > $W/log 2>&1 && continue
+	failed="$failed $name"
+	find $pk.work -name config.log -exec grep -h 'error:' {} + | sort -u |
+	    head -n 20 || :
+	tail -n 40 $W/log
+	rm -rf $pk.work
 done
+[ -z "$failed" ] || { echo "not made:$failed" >&2; exit 1; }
