@@ -4,6 +4,8 @@
 # and kept as they are named, so that an applet or a soname still resolves.
 # take.py -n OWNLIB ROOT FILE...: only print the libraries of ROOT that programs built apart from it need;
 # what is in OWNLIB came with them.
+# take.py -c DIR...: check that every library which the programs and the modules under the DIRs need is there,
+# in the lib or usr/lib of one of them or beside the file itself.
 # DIR is one more place in ROOT where a library may be, for a program with an rpath.
 import os, shutil, struct, sys
 
@@ -63,8 +65,30 @@ def list_needed(own, root, files):
         print(path)
 
 
+def check(dirs):
+    libs = {n for d in dirs for sub in ('lib', 'usr/lib')
+            if os.path.isdir(os.path.join(d, sub)) for n in os.listdir(os.path.join(d, sub))}
+    bad = False
+    for d in dirs:
+        for at, _, names in os.walk(d):
+            for name in names:
+                path = os.path.join(at, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    continue
+                need = needed(path)
+                if 'libc.so.6' in need:         # one of ours for the libraries of QTS
+                    continue
+                for n in need:
+                    if n not in libs and n not in names:
+                        print(f'{path}: no {n}', file=sys.stderr)
+                        bad = True
+    return bad
+
+
 def main():
     extra = []
+    if sys.argv[1] == '-c':
+        sys.exit(check(sys.argv[2:]))
     if sys.argv[1] == '-n':
         return list_needed(sys.argv[2], sys.argv[3], sys.argv[4:])
     while sys.argv[1] == '-L':

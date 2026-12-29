@@ -94,9 +94,12 @@ for p in zip unzip cjpeg djpeg jpegtran qrencode; do link /alp/usr/bin/$p usr/lo
 # and Kerberos. DHX2 has the name that the afp.conf of QTS uses.
 cp -a "$own/netatalk/alp" "$t/"
 rm -rf "$t/alp/usr/include" "$t/alp/usr/share" "$t/alp/usr/lib/pkgconfig" "$t/alp/usr/lib/netatalk/uams_dhx_"* "$t/alp/usr/lib/netatalk/uams_dhx.so" \
-	"$t/alp/usr/lib/netatalk/uams_passwd.so" "$t/alp/usr/lib/netatalk/uams_clrtxt.so"
+	"$t/alp/usr/lib/netatalk/uams_passwd.so" "$t/alp/usr/lib/netatalk/uams_clrtxt.so" \
+	"$t/alp/usr/lib/netatalk/uams_randnum.so" "$t/alp/usr/lib/netatalk/uams_srp.so" \
+	"$t/alp/usr/bin/afppasswd" "$t/alp/usr/sbin/netatalk"
 libs=$(python3 -I "$h/take.py" -n "$t/alp/usr/lib" "$a" \
-	"$t"/alp/usr/sbin/afpd "$t"/alp/usr/sbin/cnid_* "$t"/alp/usr/bin/dbd "$t"/alp/usr/lib/libatalk.so)
+	"$t"/alp/usr/sbin/afpd "$t"/alp/usr/sbin/cnid_* "$t"/alp/usr/bin/dbd "$t"/alp/usr/lib/libatalk.so \
+	"$t"/alp/usr/lib/netatalk/*.so)
 python3 -I "$h/take.py" "$a" "$t" $libs
 for p in afpd cnid_metad cnid_dbd; do link /alp/usr/sbin/$p usr/local/sbin/$p; done
 link /alp/usr/bin/dbd usr/local/sbin/dbd
@@ -151,4 +154,6 @@ mkdir -p "$t/alp/etc"; cp "$a/etc/ssl/certs/ca-certificates.crt" "$t/alp/etc/"
 
 python3 -I "$h/edit.py" "$o/i"
 for s in login.sh mountall stunnel.sh ftp.sh ldap_server.sh own_cert.sh nss_musl.sh winbind ldap.sh radvd.sh installtgz.sh atalk.sh; do chroot "$o/i" /alp/bin/bash -n "/etc/init.d/$s"; done
+# a module that dlopen() cannot load is only a line in a log: DHX2 of AFP was without its libgcrypt
+python3 -I "$h/take.py" -c "$o/i/alp" "$o/r/alp"
 du -sk "$o/i" "$o/r" "$o/i/alp" "$o/r/alp"

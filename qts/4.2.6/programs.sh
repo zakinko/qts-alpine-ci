@@ -86,7 +86,8 @@ s=$B/src
 mv $s/v*.tar.gz "$s/avahi-$(cd $s && echo v*.tar.gz | sed 's/^v//')"
 [ -f $s/bash-5.3.tar.gz ] || mv $s/bash-5.3*.tar.gz $s/bash-5.3.tar.gz
 cp $old/patches/musl-qnap-syscall-numbers.patch $s/musl/qnap-syscall-numbers.patch
-cp old/419/patches/musl/nscd-socket-of-its-own.patch $s/musl/
+cp old/419/patches/musl/nscd-socket-of-its-own.patch \
+    old/419/patches/musl/getentropy-without-getrandom.patch $s/musl/
 for p in rlimit-sandbox-on-linux qts-admin qts-connlog qts-binding; do
 	cp $old/patches/openssh-$p.patch $s/$p.patch
 done

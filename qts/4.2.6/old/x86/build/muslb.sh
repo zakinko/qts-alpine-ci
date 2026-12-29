@@ -5,7 +5,7 @@ V=1.2.6
 cd /src/musl
 rm -rf musl-$V; tar xzf musl-$V.tar.gz; cd musl-$V
 for p in $(sed -n '/^source=/,/"$/p' ../APKBUILD | grep -oE '[A-Za-z0-9._-]+\.patch') qnap-syscall-numbers.patch \
-	nscd-socket-of-its-own.patch; do
+	nscd-socket-of-its-own.patch getentropy-without-getrandom.patch; do
 	patch -p1 < ../$p
 done
 # No -march: without one, configure takes i486, as in the package of Alpine. With pentium-m the compiler
