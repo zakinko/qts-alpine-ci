@@ -16,9 +16,9 @@ for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-
 	esac
 done
 df -k / /mnt/ext | awk 'NR > 1 { print $6, "used", $5 }'
-n=$(dmesg | grep -c 'segfault\|general protection\|invalid opcode')
+n=$(dmesg | grep -c 'segfault\|general protection\|invalid opcode\|unhandled page fault')
 echo "$n crashes"
-dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\][: ].*\(segfault\|general protection\|invalid opcode\).* in \([^ []*\).*/\1 \2 \3/p' |
+dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\][: ].*\(segfault\|general protection\|invalid opcode\|unhandled page fault\).* in \([^ []*\).*/\1 \2 \3/p' |
     sort | uniq -c
 [ $n = 0 ] || status=1
 exit $status
