@@ -37,7 +37,7 @@ jobs:
     name: ${{ inputs.model }}, what is built from source
     runs-on: ubuntu-24.04
     # ts431k: Samba for an ARM; ts419: the compiler and all packages, for ARMv5
-    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || inputs.model == 'ts419' && 350 || contains('ts439 ts459', inputs.model) && 40 || 15 }}
+    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || inputs.model == 'ts419' && 140 || contains('ts439 ts459', inputs.model) && 40 || 15 }}
     outputs:
       firmware: ${{ steps.firmware.outputs.list }}
       key: ${{ steps.key.outputs.key }}
