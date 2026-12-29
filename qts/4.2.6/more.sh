@@ -87,7 +87,7 @@ connections()
 	E
 	smb "$password" > /dev/null 2>&1
 	cat > "$vm/connections" <<-'E'
-	n=$(/sbin/conn_log_tool -v -q 2> /dev/null | grep -c tester)
+	n=$(/sbin/conn_log_tool -qv 2> /dev/null | grep -c tester)
 	echo "$n lines about tester"
 	[ "$n" -gt 0 ]
 	E
@@ -137,7 +137,8 @@ spoil()
 	E
 }
 
-# It was the second one: the first is still bad.
+# It was the second one: later in the same start QTS sees that the first is bad,
+# writes it again from the second and says so in the log of the system.
 second_copy()
 {
 	guest 300 <<-'E'
@@ -145,7 +146,10 @@ second_copy()
 	is=$(/sbin/cksum /mnt/copy/boot/rootfs2.bz | cut -d' ' -f1)
 	wanted=$(cut -d' ' -f1 /mnt/copy/boot/rootfs2.bz.cksum)
 	umount /mnt/copy
-	[ "$is" != "$wanted" ]
+	n=$(/sbin/log_tool -qv 2> /dev/null | grep -c 'first boot area')
+	[ "$is" = "$wanted" ] && good=yes || good=no
+	echo "the first copy is good: $good, lines about it in the log: $n"
+	[ $good = no ] || [ "$n" -gt 0 ]
 	E
 }
 
