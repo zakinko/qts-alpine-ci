@@ -51,7 +51,7 @@ build() {
 		--with-privatedir=$p/private \
 		--with-logfilebase=$p/var \
 		--with-modulesdir=$p/lib \
-		--with-shared-modules=idmap_ad,idmap_rid,idmap_ldap,idmap_hash,idmap_tdb2,vfs_acl_xattr,vfs_streams_depot,vfs_recycle,vfs_shadow_copy2,vfs_fruit,vfs_catia,vfs_full_audit,vfs_aio_pthread \
+		--with-shared-modules=idmap_ad,idmap_rid,idmap_ldap,idmap_hash,idmap_tdb2,vfs_acl_xattr,vfs_streams_depot,vfs_recycle,vfs_shadow_copy2,vfs_fruit,vfs_catia,vfs_full_audit,vfs_aio_pthread,!vfs_snapper \
 		--bundled-libraries=talloc,tdb,tevent,ldb \
 		--with-ads \
 		--without-pam \
