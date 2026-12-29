@@ -21,6 +21,8 @@ J=$(nproc)
 export J
 
 echo "-- $(date +%T) the place for the build"
+# GitLab of Alpine turns the runner away, and this is its mirror
+git clone -q --depth 1 -b 3.25-stable https://github.com/alpinelinux/aports.git $o/aports
 sh old/419/build/setup.sh > $W/log 2>&1 || { tail -n 60 $W/log; exit 1; }
 
 : > $o/log/summary
