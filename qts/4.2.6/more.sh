@@ -87,7 +87,7 @@ connections()
 	E
 	smb "$password" > /dev/null 2>&1
 	cat > "$vm/connections" <<-'E'
-	n=$(/sbin/conn_log_tool -qv 2> /dev/null | grep -c tester)
+	n=$(/sbin/conn_log_tool -v -q 2> /dev/null | grep -c tester)
 	echo "$n lines about tester"
 	[ "$n" -gt 0 ]
 	E
