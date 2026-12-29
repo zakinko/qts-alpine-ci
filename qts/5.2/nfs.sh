@@ -122,6 +122,11 @@ for v in 3 4; do
 	done
 	[ $i -ge $tries ] || echo "NFS $v: written and read"
 done
+# What rpc.mountd has answered: the same directory with the two fsids of QTS.
+for c in nfsd.export nfsd.fh; do
+	echo "-- $c"
+	grep -E "$share|NFSv=4|^#" /proc/net/rpc/$c/content | head -n 12 | cut -c 1-200
+done
 if [ $status != 0 ]; then
 	echo "== what the server has"
 	for key in Enable_NFS Enable_V3 Enable_V40 Enable_V41 Enable_V42; do
@@ -129,6 +134,7 @@ if [ $status != 0 ]; then
 	done
 	cat /proc/fs/nfsd/versions /proc/fs/nfsd/threads
 	grep -E "NFSv=4|$share" /etc/exports
+	echo "name_to_handle_at in the kernel: $(grep -c ' [Tt] sys_name_to_handle_at$' /proc/kallsyms)"
 	for v in 4 4.0 4.1; do waiting $v; done
 	idmapd 4
 	dmesg | grep -i 'nfs\|rpc' | grep -vE '([0-9]{1,3}\.){3}' | tail -n 12 | cut -c 1-160

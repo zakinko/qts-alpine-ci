@@ -1,0 +1,37 @@
+QTS exports a directory by two names, the one in its volume for NFS 3 and a bind
+mount below NFSv=4 for NFS 4, each with an fsid of its own.  When the kernel has
+no name_to_handle_at(), mountd compares only the inodes, so both exports match
+either name and the first one wins.  For the other name it then makes up an fsid
+that it does not know when nfsd asks for it, and a mount with NFS 4 never ends.
+
+--- a/support/export/cache.c
++++ b/support/export/cache.c
+@@ -1167,6 +1167,7 @@
+ 	nfs_export *exp;
+ 	nfs_export *found = NULL;
+ 	int found_type = 0;
++	int exact;
+ 	int i;
+ 
+ 	for (i=0 ; i < MCL_MAXTYPES; i++) {
+@@ -1187,6 +1188,20 @@
+ 				continue;
+ 			}
+ 
++			/*
++			 * Without name_to_handle_at() a directory that is
++			 * mounted in two places matches the exports of both.
++			 * The export of just this path has the right fsid.
++			 */
++			exact = strcmp(path, exp->m_export.e_path) == 0;
++			if (exact != (strcmp(path, found->m_export.e_path) == 0)) {
++				if (exact) {
++					found = exp;
++					found_type = i;
++				}
++				continue;
++			}
++
+ 			/* If one is a CROSSMOUNT, then prefer the longest path */
+ 			if (((found->m_export.e_flags & NFSEXP_CROSSMOUNT) ||
+ 			     (exp->m_export.e_flags & NFSEXP_CROSSMOUNT)) &&

@@ -6,7 +6,7 @@
 # has that of glibc, for rpc.svcgssd.
 pkgname=nfs-qts
 pkgver=2.6.4
-pkgrel=1
+pkgrel=2
 pkgdesc="NFS server for QTS"
 url="https://linux-nfs.org/"
 arch="all"
@@ -21,7 +21,8 @@ source="https://www.kernel.org/pub/linux/utils/nfs-utils/$pkgver/nfs-utils-$pkgv
 	musl-svcgssd-sysconf.patch
 	musl-stat64.patch
 	include-unistd.patch
-	qts-shares.patch"
+	qts-shares.patch
+	bind-mount-exports.patch"
 builddir="$srcdir/nfs-utils-$pkgver"
 
 prepare() {
@@ -66,4 +67,5 @@ sha512sums="
 f186a758a7e1e489920be8f7d3b957f358cbcfc158b0ebfe25d8558f54491a4732bfb3b7a3778bc70da5c186d6e6c0901c6c94b7c0475a659420429ee948025f  musl-stat64.patch
 c4fd642960fab82956dc1386a0209c7f66f7bc52dc855ad7004ba31c999933f1d0c66ac37f97b6db9548c0b6c799bd3918373789238338f9942ffafe42d0f186  include-unistd.patch
 d3d711c7f0a0c7112eb2738f399ddbc4998bd10774f00d37410d0b2f44253dab263772c1aecba55c27b1e33f083d404218e09a2f0834d1e0f5b612ec9fd3b34a  qts-shares.patch
+0e5c56a766c04ee9d45b0f5b198ae8d52e109b74385a9dffda1ea5a42812d69febed165963fa423d1aed326cc9d0312a1b83487bd3563bdcaff7ff2765141df9  bind-mount-exports.patch
 "

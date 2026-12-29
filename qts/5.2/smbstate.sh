@@ -29,6 +29,13 @@ net()
 	echo "$1: $(cat /sys/class/net/eth0/statistics/rx_packets) packets in," \
 	    "$(cat /sys/class/net/eth0/statistics/tx_packets) out," \
 	    "$(awk '/eth0/ { n += $2 } END { print n + 0 }' /proc/interrupts) interrupts"
+	# what was thrown away, by the card or by TCP; only what is not 0
+	(cd /sys/class/net/eth0/statistics && grep -v ':0$' /dev/null [rt]x_*err* [rt]x_drop*)
+	awk '$1 == name { for (i = 2; i <= NF; i++)
+		if ($i != 0 && key[i] ~ /Err|Csum|Retrans|OFO|Drop|Lost|DupAcks|Prune|Collaps|PAWS|Timeouts/)
+			printf "%s %s, ", key[i], $i }
+	    { name = $1; for (i = 2; i <= NF; i++) key[i] = $i }
+	    END { print "" }' /proc/net/snmp /proc/net/netstat
 }
 net "before a ping"
 ping -c 3 10.0.2.2 2> /dev/null | grep -o '[0-9]* packets received'

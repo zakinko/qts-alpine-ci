@@ -22,7 +22,7 @@ for f in musl-getservbyport.patch musl-svcgssd-sysconf.patch \
     musl-stat64.patch include-unistd.patch; do
 	cp $M/nfs-utils/$f $M/nfs-qts/
 done
-cp "$X"/../nfs/qts-shares.patch $M/nfs-qts/
+cp "$X"/../nfs/qts-shares.patch "$X"/../nfs/bind-mount-exports.patch $M/nfs-qts/
 cp "$X"/../ftp/* $M/proftpd-qts/
 cp "$X"/samba-*.patch $M/samba-qts/
 cp "$X"/openssh-*.patch $M/openssh-qts/
