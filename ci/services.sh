@@ -2,6 +2,7 @@
 # crashed.
 
 status=0
+afp=$(/sbin/getcfg Appletalk Enable -u -d TRUE)
 for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-daemon; do
 	pids=$(pidof $name)
 	libc=
@@ -12,6 +13,7 @@ for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-
 	echo "$name: ${libc:-not there}"
 	case $name:$libc in
 	winbindd: | mysqld:* | *:musl) ;;
+	afpd:) [ "$afp" = FALSE ] || [ ! -d /alp/bin ] || status=1 ;;
 	*) [ ! -d /alp/bin ] || status=1 ;;
 	esac
 done

@@ -42,3 +42,9 @@ if [ -n "$uid" ]; then
 	/sbin/appriv -C -u $uid -S1 > /dev/null 2>&1
 	echo "may use SMB: $? (0 is yes)"
 fi
+echo "== FTP"
+echo "on: $(/sbin/getcfg FTP Enable -u -d FALSE)"
+if ! pidof proftpd > /dev/null; then
+	/usr/local/sbin/proftpd -t 2>&1 | grep -i 'error\|fatal\|not found' |
+	    cut -c1-160 | head -n 5
+fi

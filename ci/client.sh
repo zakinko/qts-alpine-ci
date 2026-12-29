@@ -54,7 +54,8 @@ login()
 	    grep .
 }
 
-# new_user VOLUME: the page for a new user, "tester"
+# new_user VOLUME: the page for a new user, "tester", who gets the right to
+# write to Public: in QTS 4.2.6 that share has "everyone" in its read list.
 new_user()
 {
 	sid=$(login admin admin) || fail "login"
@@ -62,7 +63,7 @@ new_user()
 	curl -sf -m 300 -o /dev/null --data-urlencode "a_passwd=$encoded" \
 	    -d "a_username=tester&a_email=&a_description=&email=&ps=&sid=$sid" \
 	    -d 'set_application_privilege=1&AFP=1&FTP=1&SAMBA=1&WEBDAV=1&WFM=1' \
-	    -d 'rd_share_len=0&rw_share_len=0&no_share_len=0&gp_len=1&gp0=everyone' \
+	    -d 'rd_share_len=0&rw_share_len=1&rw_share0=Public&no_share_len=0&gp_len=1&gp0=everyone' \
 	    -d 'hidden=no&oplocks=1&create_priv=0&comment=&recursive=1' \
 	    -d "vol_no=$1" \
 	    -d 'send_mail=0&recycle_bin=0&recycle_bin_administrators_only=0&quota_type=custom' \
