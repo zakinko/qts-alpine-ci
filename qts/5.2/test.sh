@@ -215,8 +215,8 @@ list()
 	until_ok 600 "SMB: written and read" smb "$password"
 }
 
-# times WHAT: put and get the file six times, and print the seconds of each
-times()
+# six_times WHAT: put and get the file six times, and print the seconds of each
+six_times()
 {
 	seconds=
 	for i in 1 2 3 4 5 6; do
@@ -232,11 +232,11 @@ times()
 # measures; the switch is put back.
 splice()
 {
-	times "as it is"
+	six_times "as it is"
 	echo '/sbin/setcfg Samba SPLICE 0; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
 	    guest 1800 || fail "smb.sh restart"
 	until_ok 600 "SMB: written and read, without splice" smb "$password"
-	times "without splice"
+	six_times "without splice"
 	echo '/sbin/setcfg -e Samba SPLICE; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
 	    guest 1800 || fail "smb.sh restart"
 	until_ok 600 "SMB: written and read, with splice again" smb "$password"

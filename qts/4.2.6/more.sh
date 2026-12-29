@@ -94,6 +94,37 @@ tools()
 	E
 }
 
+# The first copy of the system on the boot disk gets a wrong byte, so the next
+# start has to take the second one.
+spoil()
+{
+	guest 300 <<-'E'
+	mkdir -p /mnt/copy && mount /dev/sdx2 /mnt/copy || exit 1
+	printf X | dd of=/mnt/copy/boot/rootfs2.bz bs=1 seek=1000000 conv=notrunc 2> /dev/null
+	umount /mnt/copy
+	E
+}
+
+# It was the second one: the first is still bad.
+second_copy()
+{
+	guest 300 <<-'E'
+	mkdir -p /mnt/copy && mount -o ro /dev/sdx2 /mnt/copy || exit 1
+	is=$(/sbin/cksum /mnt/copy/boot/rootfs2.bz | cut -d' ' -f1)
+	wanted=$(cut -d' ' -f1 /mnt/copy/boot/rootfs2.bz.cksum)
+	umount /mnt/copy
+	[ "$is" != "$wanted" ]
+	E
+}
+
+# without disks everything is on the ramdisk
+ramdisk()
+{
+	guest 60 <<-'E'
+	df -k / | awk 'NR > 1 { print "without disks: / used", $5, "free", $4, "KB" }'
+	E
+}
+
 more()
 {
 	failed=

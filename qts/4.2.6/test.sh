@@ -100,6 +100,7 @@ trap 'kill "$(cat "$vm/pid")" 2> /dev/null || :' EXIT
 
 boot
 until_ok 1800 "the page of the setup" page
+ramdisk
 setup raid1 1%7C2
 until_ok 3600 "the setup is finished" finished
 update
@@ -107,8 +108,11 @@ down 1800 /sbin/reboot
 boot
 services
 more
+spoil || fail "the first copy cannot be changed"
 down 1800 /sbin/reboot
 boot
 services
+second_copy || fail "the start was not from the second copy"
+say "started from the second copy"
 down 1800 /sbin/poweroff
 say "all passed"
