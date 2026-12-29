@@ -9,10 +9,16 @@ mkdir -p /root/nfs/m /tmp/.qcli
 cd /root/nfs || exit 1
 
 printf %s "$P" | openssl base64 -A > pw
-sid=$(curl -s -m 60 --data-urlencode user=tester --data-urlencode pwd@pw \
+# While the boot goes on, a login may fail just after one that has worked.
+i=0
+until sid=$(curl -s -m 60 --data-urlencode user=tester --data-urlencode pwd@pw \
     $B/authLogin.cgi | sed -n 's/.*<authSid><!\[CDATA\[\([^]]*\).*/\1/p')
+    [ -n "$sid" ]; do
+	i=$((i + 1))
+	[ $i -lt 30 ] || { : > pw; echo "no login"; exit 1; }
+	sleep 10
+done
 : > pw
-[ -n "$sid" ] || { echo "no login"; exit 1; }
 
 # what QTS says of the volumes, without the lines that may have a serial number
 volumes()

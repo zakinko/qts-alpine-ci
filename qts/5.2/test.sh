@@ -54,8 +54,8 @@ running()
 	kill -0 "$(cat "$vm/run")" 2> /dev/null
 }
 
-# until_ok SECONDS WHAT COMMAND...
-until_ok()
+# in_time SECONDS WHAT COMMAND...: does it work in time?
+in_time()
 {
 	limit=$(($(date +%s) + $1)) what=$2
 	shift 2
@@ -63,11 +63,26 @@ until_ok()
 		running || gone "$what"
 		[ "$(date +%s)" -lt $limit ] || {
 			grep -o 'NT_STATUS_[A-Z_]*' "$vm/last" | sort | uniq -c
-			fail "not in time: $what"
+			return 1
 		}
 		sleep 10
 	done
 	say "$what"
+}
+
+# until_ok SECONDS WHAT COMMAND...: the test ends when it does not work
+until_ok()
+{
+	in_time "$@" || fail "not in time: $2"
+}
+
+# try SECONDS WHAT COMMAND...: go on, and fail at the end
+try()
+{
+	in_time "$@" || {
+		say "not in time: $2"
+		failed="$failed; $2"
+	}
 }
 
 boot()
@@ -312,5 +327,5 @@ services
 http=$PORT smb=$((PORT + 2)) afp=$((PORT + 7)) shell=$((PORT + 9)) \
     sh "$here/../ldap.sh" "$vm" tester "$password" || fail "LDAP"
 say "LDAP"
-[ -z "$failed" ] || fail "$failed"
+[ -z "$failed" ] || fail "not in time${failed}"
 say "all passed"
