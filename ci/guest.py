@@ -42,7 +42,7 @@ class Console:
             except socket.timeout:
                 continue
             if not more:
-                sys.exit('guest.py: the console is closed')
+                raise ConnectionError('the console is closed')
             self.data += more
         sys.stdout.write(self.data.decode('utf-8', 'replace').replace('\r', ''))
         print('guest.py: no answer in time', file=sys.stderr)
@@ -55,12 +55,23 @@ class Console:
         self.wait(mark)
 
 
+def connect(port, seconds):
+    """QEMU sometimes drops a new connection to a serial port; ask again."""
+    for _ in range(10):
+        try:
+            con = Console(port, seconds)
+            con.sock.sendall(b'\n')
+            con.line(b'umask 077; : > ' + FILE)
+            return con
+        except ConnectionError:
+            time.sleep(5)
+    sys.exit('guest.py: no connection to the console')
+
+
 def main():
     port, seconds = int(sys.argv[1]), float(sys.argv[2])
     script = base64.b64encode(sys.stdin.buffer.read())
-    con = Console(port, seconds)
-    con.sock.sendall(b'\n')
-    con.line(b'umask 077; : > ' + FILE)
+    con = connect(port, seconds)
     for i in range(0, len(script), 600):
         con.line(b"printf %s '" + script[i:i + 600] + b"' >> " + FILE)
     con.line(b'openssl base64 -d -A -in ' + FILE + b' -out ' + FILE + b'.sh')
