@@ -56,9 +56,12 @@ until_ok()
 {
 	limit=$(($(date +%s) + $1)) what=$2
 	shift 2
-	until "$@" > /dev/null 2>&1; do
+	until "$@" > "$vm/last" 2>&1; do
 		running || gone "$what"
-		[ "$(date +%s)" -lt $limit ] || fail "not in time: $what"
+		[ "$(date +%s)" -lt $limit ] || {
+			grep -o 'NT_STATUS_[A-Z_]*' "$vm/last" | sort | uniq -c
+			fail "not in time: $what"
+		}
 		sleep 10
 	done
 	say "$what"
@@ -162,7 +165,8 @@ services()
 	if smb "$password"x > /dev/null 2>&1; then
 		fail "SMB with a wrong password"
 	fi
-	smb "$password" > /dev/null 2>&1	# writes $vm/auth again
+	# this also puts the right password into $vm/auth again, for shares()
+	until_ok 600 "SMB: written and read, after a wrong password" smb "$password"
 	list
 	{ printf "P='%s'\n" "$password"; cat "$here/nfs.sh"; } | guest 3600 ||
 	    fail "NFS"
