@@ -25,7 +25,7 @@ say()
 fail()
 {
 	say "FAILED: $*"
-	guest 300 < "$here/state.sh" || console
+	guest 300 < "$here/../doing.sh" || console
 	exit 1
 }
 

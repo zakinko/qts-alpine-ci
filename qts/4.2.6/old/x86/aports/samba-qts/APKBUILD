@@ -1,0 +1,81 @@
+# Samba of Alpine for the places and the needs of QTS 4.x.
+#
+# The directories are those that "smbd -b" of QTS 4.2.6 (x86) prints (Samba 4.0.25).
+# Left out: Python and the domain controller, which installtgz.sh of QTS turns off
+# on Atom (Platform = X86_PINEVIEW), and io_uring, which Linux 3.4 does not have, and
+# PAM: samba-qts-account-check.patch is in the code without it.
+_samba=samba
+pkgname=samba-qts
+pkgver=4.23.15
+pkgrel=0
+pkgdesc="Samba in /usr/local/samba, for QTS"
+url="https://www.samba.org/"
+arch="all"
+license="GPL-3.0-or-later AND LGPL-3.0-or-later"
+options="!check !fhs"
+makedepends_build="bison flex perl perl-parse-yapp python3 rpcgen"
+makedepends_host="acl-dev attr-dev gnutls-dev libtirpc-dev linux-headers
+	openldap-dev popt-dev readline-dev zlib-dev"
+makedepends="$makedepends_build $makedepends_host"
+_patches="disable-compile-error-test.patch
+	ldb-tests.patch
+	musl_uintptr.patch
+	default-config.patch
+	sys-types-h.patch
+	samba-linux-3.4.patch
+	samba-qts-recycle-bin.patch
+	samba-qts-account-check.patch
+	samba-qts-connlog.patch
+	samba-dcerpcd-slow-start.patch
+	samba-qts-homes.patch
+	samba-qts-smbpasswd.patch
+	samba-qts-uid.patch
+	samba-qts-smbstatus.patch
+	samba-qts-4.2-no-expiry.patch"
+source="https://download.samba.org/pub/samba/stable/samba-$pkgver.tar.gz
+	$_patches"
+builddir="$srcdir/samba-$pkgver"
+
+build() {
+	local p=/usr/local/samba
+	./configure \
+		--prefix=$p \
+		--sysconfdir=/etc/config \
+		--with-configdir=/etc/config \
+		--localstatedir=$p/var \
+		--with-lockdir=$p/var/lock \
+		--with-statedir=$p/var/locks \
+		--with-cachedir=$p/var/cache \
+		--with-piddir=$p/var/run \
+		--with-sockets-dir=$p/var/run \
+		--with-privatedir=$p/private \
+		--with-logfilebase=$p/var \
+		--with-modulesdir=$p/lib \
+		--with-shared-modules=idmap_ad,idmap_rid,idmap_ldap,idmap_hash,idmap_tdb2,vfs_acl_xattr,vfs_streams_depot,vfs_recycle,vfs_shadow_copy2,vfs_fruit,vfs_catia,vfs_full_audit,vfs_aio_pthread \
+		--bundled-libraries=talloc,tdb,tevent,ldb \
+		--with-ads \
+		--without-pam \
+		--with-acl-support \
+		--with-quotas \
+		--disable-cups \
+		--disable-iprint \
+		--disable-avahi \
+		--without-ad-dc \
+		--disable-python \
+		--without-json \
+		--without-gettext \
+		--without-gpgme \
+		--without-ldb-lmdb \
+		--without-libarchive \
+		--without-systemd \
+		--without-winexe \
+		--disable-fault-handling
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/local/samba/include \
+	    "$pkgdir"/usr/local/samba/share/man \
+	    "$pkgdir"/usr/local/samba/lib/pkgconfig
+}

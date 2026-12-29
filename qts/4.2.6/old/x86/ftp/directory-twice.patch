@@ -1,0 +1,15 @@
+QTS writes the same <Directory> section twice (/share/.proftpd.fifo) to the configuration, and the program
+of QNAP takes it. Take it as well, with a warning.
+--- a/modules/mod_core.c
++++ b/modules/mod_core.c
+@@ -2413,8 +2413,8 @@
+ 
+   if (!check_context(cmd, CONF_ANON) &&
+       find_config(cmd->server->conf, CONF_DIR, dir, FALSE) != NULL) {
+-    CONF_ERROR(cmd, pstrcat(cmd->tmp_pool,
+-      "<Directory> section already configured for '", cmd->argv[1], "'", NULL));
++    pr_log_pri(PR_LOG_WARNING, "warning: <Directory> section already "
++      "configured for '%s'", (char *) cmd->argv[1]);
+   }
+ 
+   /* Check for any expandable variables, and mark this config_rec for

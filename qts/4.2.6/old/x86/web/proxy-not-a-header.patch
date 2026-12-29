@@ -1,0 +1,32 @@
+Lines of a response of the backend that are not headers.
+
+--- a/modules/proxy/mod_proxy_http.c
++++ b/modules/proxy/mod_proxy_http.c
+@@ -804,6 +804,17 @@
+ }
+ 
+ /*
++ * The web server of QTS sends what a CGI prints on its standard error among the
++ * headers. The core refuses a response that has a header with an illegal name
++ * or value, so take such a line for one that is no header at all.
++ */
++static int is_header(const char *line, const char *colon)
++{
++    return colon != NULL && ap_scan_http_token(line) == colon
++           && *ap_scan_http_field_content(colon + 1) == '\0';
++}
++
++/*
+  * Note: pread_len is the length of the response that we've  mistakenly
+  * read (assuming that we don't consider that an  error via
+  * ProxyBadHeader StartBody). This depends on buffer actually being
+@@ -868,7 +879,8 @@
+             ap_log_rerror(APLOG_MARK, APLOG_TRACE4, 0, r, "%s", buffer);
+         }
+ 
+-        if (!(value = strchr(buffer, ':'))) {     /* Find the colon separator */
++        value = strchr(buffer, ':');      /* Find the colon separator */
++        if (!is_header(buffer, value)) {
+ 
+             /* We may encounter invalid headers, usually from buggy
+              * MS IIS servers, so we need to determine just how to handle

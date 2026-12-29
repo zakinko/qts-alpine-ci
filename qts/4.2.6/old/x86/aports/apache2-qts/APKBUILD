@@ -1,0 +1,61 @@
+# Apache of Alpine for the places and the configuration of QTS 4.2.6.
+#
+# The program name, the MPM and the path of the configuration are those that
+# "apache -V" of QTS prints. The modules that its configuration uses without
+# loading them (it was written for Apache 2.2) are static.
+pkgname=apache2-qts
+_httpd=2.4.72
+_ext=8253b3b514838d281ff1bdb5d10b3dd5c91fda29
+pkgver=$_httpd
+pkgrel=0
+pkgdesc="Apache in /usr/local/apache, for QTS"
+url="https://httpd.apache.org/"
+arch="all"
+license="Apache-2.0"
+options="!check !fhs"
+makedepends="apr-dev apr-util-dev autoconf automake openssl-dev pcre2-dev zlib-dev linux-headers"
+source="https://archive.apache.org/dist/httpd/httpd-$_httpd.tar.bz2
+	mod-auth-external-$_ext.tar.gz::https://github.com/phokz/mod-auth-external/archive/$_ext.tar.gz
+	proxy-not-a-header.patch"
+builddir="$srcdir/httpd-$_httpd"
+
+build() {
+	local p=/usr/local/apache
+	# WebDAV of QTS runs as admin (uid 0) and checks the user itself. Without
+	# this Apache does not start such a configuration at all.
+	CPPFLAGS="$CPPFLAGS -DBIG_SECURITY_HOLE" ./configure \
+		--prefix=$p \
+		--bindir=$p/bin \
+		--sbindir=$p/bin \
+		--libexecdir=$p/modules \
+		--sysconfdir=/etc/config/apache \
+		--with-program-name=apache \
+		--with-mpm=worker \
+		--with-apr=/usr/bin/apr-1-config \
+		--with-apr-util=/usr/bin/apu-1-config \
+		--with-pcre=/usr/bin/pcre2-config \
+		--enable-so \
+		--disable-suexec \
+		--disable-lua \
+		--disable-http2 \
+		--disable-brotli \
+		--disable-proxy-html \
+		--disable-xml2enc \
+		--enable-mods-static="access_compat actions alias asis auth_basic authn_core authn_file authz_core authz_groupfile authz_host authz_user autoindex cgid dir env filter include log_config logio mime mime_magic negotiation rewrite setenvif slotmem_shm socache_shmcb status unixd userdir vhost_alias" \
+		--enable-mods-shared="auth_digest cache cache_disk charset_lite dav dav_fs dav_lock deflate expires headers proxy proxy_ajp proxy_balancer proxy_connect proxy_fcgi proxy_ftp proxy_http proxy_scgi proxy_wstunnel lbmethod_byrequests reqtimeout ssl"
+	make
+}
+
+package() {
+	local p=/usr/local/apache CC="${CC:-gcc}" ext="$srcdir/mod-auth-external-$_ext" m
+	make -j1 DESTDIR="$pkgdir" install
+	for m in authnz_external authz_unixgroup; do
+		$CC $CFLAGS $CPPFLAGS -D_GNU_SOURCE -DUSE_POSIX_GRP -fPIC -shared $LDFLAGS -I"$pkgdir$p/include" -I/usr/include/apr-1 \
+		    -o "$pkgdir$p/modules/mod_$m.so" "$ext/mod_$m/mod_$m.c"
+	done
+	install -d "$pkgdir$p/conf"
+	mv "$pkgdir"/etc/config/apache/mime.types "$pkgdir"/etc/config/apache/magic "$pkgdir$p/conf/"
+	rm -rf "$pkgdir"/etc "$pkgdir$p/include" "$pkgdir$p/man" "$pkgdir$p/manual" \
+	    "$pkgdir$p/htdocs" "$pkgdir$p/build" "$pkgdir$p/bin/apxs" "$pkgdir$p/bin/envvars"* \
+	    "$pkgdir$p/bin/apachectl" "$pkgdir$p/bin/dbmmanage" "$pkgdir$p/cgi-bin"
+}

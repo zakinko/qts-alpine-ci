@@ -1,0 +1,45 @@
+# ProFTPD for QTS 4.x: the files and places of the one of QNAP ("proftpd -V"), and mod_qts for
+# what QNAP had changed in the program itself
+pkgname=proftpd-qts
+pkgver=1.3.9g
+pkgrel=0
+pkgdesc="ProFTPD for QTS"
+url="http://www.proftpd.org/"
+arch="all"
+license="GPL-2.0-or-later"
+options="!check !fhs"
+makedepends="openssl-dev gettext-dev"
+source="proftpd-$pkgver.tar.gz::https://github.com/proftpd/proftpd/archive/v$pkgver.tar.gz
+	mod_qts.c qts_ntlm.h tls-nocertrequest.patch directory-twice.patch"
+builddir="$srcdir/proftpd-$pkgver"
+
+prepare() {
+	default_prepare
+	cp "$srcdir"/mod_qts.c contrib/
+	cp "$srcdir"/qts_ntlm.h include/
+}
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr/local \
+		--sysconfdir=/etc/config \
+		--localstatedir=/var \
+		--with-modules=mod_tls:mod_ident:mod_qts \
+		--enable-openssl \
+		--enable-nls \
+		--enable-ipv6 \
+		--enable-sendfile \
+		--enable-shadow \
+		--enable-autoshadow \
+		--disable-auth-pam \
+		--disable-wtmp \
+		--disable-strip \
+		--disable-ctrls
+	make
+}
+
+package() {
+	install -Dm755 proftpd "$pkgdir"/usr/local/sbin/proftpd
+}

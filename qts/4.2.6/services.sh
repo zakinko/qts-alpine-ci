@@ -1,0 +1,24 @@
+# In the VM: are the servers there, are they the ones of Alpine, and has nothing
+# crashed.
+
+status=0
+for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-daemon; do
+	pids=$(pidof $name)
+	libc=
+	for pid in $pids; do
+		if grep -q ld-musl /proc/$pid/maps; then libc=musl; else libc=glibc; fi
+		break
+	done
+	echo "$name: ${libc:-not there}"
+	case $name:$libc in
+	winbindd: | mysqld:* | *:musl) ;;
+	*) [ ! -d /alp/bin ] || status=1 ;;
+	esac
+done
+df -k / /mnt/ext | awk 'NR > 1 { print $6, "used", $5 }'
+n=$(dmesg | grep -c 'segfault\|general protection\|invalid opcode')
+echo "$n crashes"
+dmesg | sed -n 's/.*\] \([^ ]*\)\[[0-9]*\][: ].*\(segfault\|general protection\|invalid opcode\).* in \([^ []*\).*/\1 \2 \3/p' |
+    sort | uniq -c
+[ $n = 0 ] || status=1
+exit $status

@@ -1,0 +1,12 @@
+ci/qts/aport.sh
+ci/qts/programs.sh
+old/419/patches/musl
+old/x86/aports
+old/x86/build
+old/x86/ftp
+old/x86/nfs
+old/x86/ntlm
+old/x86/patches
+old/x86/pidof
+old/x86/tools/a86.sh
+old/x86/web

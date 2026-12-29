@@ -16,7 +16,7 @@ set -eu
 [ $# -ge 2 ] || { echo "usage: $0 COMMON DIR [MODEL]" >&2; exit 1; }
 common=$1 dir=$2 model=${3:-}
 mkdir -p "$dir"
-for d in build ci patches tests; do
+for d in build ci old patches tests; do
 	cp -R "$common/$d" "$dir/"
 done
 [ -n "$model" ] || exit 0

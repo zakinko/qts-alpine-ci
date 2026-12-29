@@ -37,7 +37,7 @@ jobs:
     name: ${{ inputs.model }}, what is built from source
     runs-on: ubuntu-24.04
     # Samba, for an ARM, with clang
-    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || 15 }}
+    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || contains('ts439 ts459', inputs.model) && 60 || 15 }}
     outputs:
       firmware: ${{ steps.firmware.outputs.list }}
       key: ${{ steps.key.outputs.key }}

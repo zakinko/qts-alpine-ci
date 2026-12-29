@@ -78,10 +78,11 @@ def give_up(error):
 
 def send(con, script):
     """The echo of this may have the password in it, so do not show it."""
-    script = base64.b64encode(script)
-    for i in range(0, len(script), 600):
-        con.line(b"printf %s '" + script[i:i + 600] + b"' >> " + FILE)
-    con.line(b'openssl base64 -d -A -in ' + FILE + b' -out ' + FILE + b'.sh')
+    # lines of 76, because the openssl of QTS 4 reads no longer ones
+    lines = base64.encodebytes(script).split()
+    for i in range(0, len(lines), 8):
+        con.line(b"printf '%s\\n' '" + b"' '".join(lines[i:i + 8]) + b"' >> " + FILE)
+    con.line(b'openssl base64 -d -in ' + FILE + b' -out ' + FILE + b'.sh')
 
 
 def main():

@@ -1,0 +1,89 @@
+#!/alp/bin/bash
+# mDNSResponderPosix -f FILE -b -P PIDFILE, the way bonjour.sh and timemachine.sh run it, on avahi.
+# FILE is a list of services: the name, the type, the port, lines of TXT, and an empty line.
+# This process stays: INT or TERM takes its services back, HUP reads FILE again.
+# All the lists share one avahi-daemon, which gives up root for guest (build/avahi.sh).
+
+PATH=/alp/bin:/alp/usr/bin:/bin:/usr/bin:/sbin
+dir=/etc/avahi
+file= pidfile= background=
+while getopts f:P:bv:r o; do
+	case $o in
+	f) file=$OPTARG;;
+	P) pidfile=$OPTARG;;
+	b) background=1;;
+	v|r) ;;
+	*) exit 1;;
+	esac
+done
+[ -r "$file" ] || { echo "usage: $0 -f file [-b] [-P pidfile]" >&2; exit 1; }
+if [ -n "$background" ] && [ -z "$MDNS_CHILD" ]; then
+	# With job control. Without it a shell starts what is in the background with INT ignored, and that
+	# cannot be trapped.
+	set -m
+	MDNS_CHILD=1 "$0" "$@" </dev/null >/dev/null 2>&1 &
+	[ -z "$pidfile" ] || echo $! > "$pidfile"
+	exit 0
+fi
+list=$dir/services/${file##*/}.service
+
+# xml TEXT: no control characters, and nothing that ends the element
+xml()
+{
+	local s=${1//[[:cntrl:]]/}
+	s=${s//&/'&amp;'}; s=${s//</'&lt;'}; s=${s//>/'&gt;'}
+	printf %s "$s"
+}
+
+# one group for each service, because avahi leaves out a whole file when one name is not good
+services()
+{
+	local name type port txt n=0
+	rm -f "$list".*
+	while IFS= read -r name; do
+		[ -n "$name" ] || continue
+		IFS= read -r type; IFS= read -r port; type=${type%.}
+		txt=
+		while IFS= read -r line && [ -n "$line" ]; do
+			txt="$txt<txt-record>$(xml "$line")</txt-record>"
+		done
+		[[ $type =~ ^_[A-Za-z0-9-]{1,63}\._(tcp|udp)$ && $port =~ ^[0-9]{1,5}$ ]] && ((10#$port < 65536)) || continue
+		n=$((n + 1))
+		{
+			echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE service-group SYSTEM "avahi-service.dtd">'
+			echo "<service-group><name>$(xml "$name")</name><service><type>$type</type><port>$((10#$port))</port>$txt</service></service-group>"
+		} > "$list.$n.service"
+	done < "$1"
+}
+
+avahi() { /alp/usr/sbin/avahi-daemon -f $dir/avahi-daemon.conf "$@"; }
+
+start()
+{
+	mkdir -p $dir/services
+	cat > $dir/avahi-daemon.conf <<-EOF
+	[server]
+	host-name=$(hostname | tr -cd A-Za-z0-9-)
+	[publish]
+	publish-hinfo=no
+	publish-workstation=no
+	EOF
+	# timemachine.sh writes this too, for models that have avahi, and it is in our FILE already
+	rm -f $dir/services/timemachine.service
+	services "$file"
+	avahi -c || avahi -D || :
+	avahi -r
+}
+
+stop()
+{
+	rm -f "$list".*
+	set -- $dir/services/*.service
+	if [ -e "$1" ]; then avahi -r; else avahi -k; fi
+	exit 0
+}
+
+trap stop INT TERM
+trap start HUP
+start
+while :; do sleep 86400 & wait $!; kill $! 2>/dev/null; done

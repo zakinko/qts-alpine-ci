@@ -1,0 +1,14 @@
+QTS writes the option NoCertRequest, which ProFTPD has dropped (Bug 4213), to the configuration. It also
+turns TLSVerifyClient off, and then no certificate is requested anyway.
+--- a/contrib/mod_tls.c
++++ b/contrib/mod_tls.c
+@@ -14853,6 +14853,9 @@
+     } else if (strcmp(cmd->argv[i], "NoAutoECDH") == 0) {
+       opts |= TLS_OPT_NO_AUTO_ECDH;
+
++    } else if (strcmp(cmd->argv[i], "NoCertRequest") == 0) {
++      pr_log_debug(DEBUG0, "%s: NoCertRequest has no effect", (char *) cmd->argv[0]);
++
+     } else {
+       CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, ": unknown TLSOption '",
+         cmd->argv[i], "'", NULL));
