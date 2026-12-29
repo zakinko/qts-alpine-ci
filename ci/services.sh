@@ -8,11 +8,13 @@ for name in smbd nmbd winbindd proftpd sshd rpc.mountd afpd apache mysqld avahi-
 	libc=
 	# one that has just started, or is about to end, has neither
 	for pid in $pids; do
-		case $(grep -o '/ld-[a-z]*' /proc/$pid/maps 2> /dev/null) in
-		*/ld-musl*) libc=musl ;;
-		*/ld-*) libc=glibc ;;
-		*) continue ;;
-		esac
+		if grep -q /ld-musl /proc/$pid/maps 2> /dev/null; then
+			libc=musl
+		elif grep -q '/ld-' /proc/$pid/maps 2> /dev/null; then
+			libc=glibc
+		else
+			continue
+		fi
 		break
 	done
 	echo "$name: ${libc:-not there}"

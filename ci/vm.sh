@@ -81,6 +81,10 @@ down()
 	echo "(sleep 2; $2) > /dev/null 2>&1 &" | guest 60
 	limit=$(($(date +%s) + $1))
 	while running; do
+		# a kernel that cannot switch the power off stops here
+		if grep -q 'System halted\.' "$vm/console.log"; then
+			kill "$(cat "$vm/pid")" 2> /dev/null || :
+		fi
 		[ "$(date +%s)" -lt $limit ] || fail "it does not go down"
 		sleep 5
 	done
