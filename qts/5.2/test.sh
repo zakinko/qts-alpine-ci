@@ -3,8 +3,9 @@
 # test.sh W [official]: start W/vm, set it up and test it
 #
 # On the runner.  The NAS has 1 GB and no KVM, so this takes hours.  It is
-# started three times: for the setup, after which the disk gets what a firmware
-# update leaves there; with that; and once more, to see that all of it stays.
+# started four times: for the setup, which ends with a reboot; then the disk gets
+# what a firmware update leaves there; with that; and once more, to see that all
+# of it stays.
 # With "official" it is the firmware of QNAP as it is, to compare with.
 
 set -eu
@@ -175,9 +176,9 @@ booted()
 	echo '! ps | grep -q "[r]cS" && [ ! -e /tmp/booting ]' | guest 60
 }
 
-restart()
+# the VM ends where the board would reset, then start it again
+again()
 {
-	echo '(sleep 2; /sbin/reboot) > /dev/null 2>&1 &' | guest 60
 	i=0
 	while running; do
 		i=$((i + 1))
@@ -186,6 +187,12 @@ restart()
 	done
 	say "down"
 	boot
+}
+
+restart()
+{
+	echo '(sleep 2; /sbin/reboot) > /dev/null 2>&1 &' | guest 60
+	again
 }
 
 sudo apt-get update -q > /dev/null
@@ -200,6 +207,9 @@ boot
 until_ok 7200 "the page of the setup" page
 setup
 until_ok 14400 "the setup is finished" finished
+# quick.cgi reboots the NAS when it has said so
+again
+until_ok 7200 "login" login "$password"
 update
 restart
 until_ok 7200 "login" login "$password"
