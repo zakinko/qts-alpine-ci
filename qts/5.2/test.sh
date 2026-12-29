@@ -201,7 +201,13 @@ services()
 		fail "login with a wrong password"
 	fi
 	until_ok 3600 "boot finished" booted
-	until_ok 1200 "https" https
+	# When it is only that nothing has started the server, go on, to see the
+	# rest, and fail at the end.
+	in_time 1200 "https" https || {
+		guest 300 < "$here/httpsstate.sh" || :
+		failed="$failed; https"
+		in_time 60 "https, started by hand" https || fail "not in time: https"
+	}
 	[ $spliced = no ] || splice
 	# SMB does not always answer in the VM: that must not hide the rest
 	try 1200 "SMB: written and read" smb "$password"
