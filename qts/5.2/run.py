@@ -40,7 +40,7 @@ def options(argv):
             "-device", "pci-serial,addr=%d,chardev=con" % CON,
             "-device", "pci-serial,addr=%d,chardev=mcu" % MCU,
             "-device", "ich9-ahci,id=ah,addr=%d" % AHCI,
-            "-device", "e1000e,addr=%d,netdev=n0,mac=52:54:00:13:1f:01" % NIC,
+            "-device", "e1000e,addr=%d,netdev=n0,mac=52:54:00:13:1f:01,romfile=" % NIC,
             "-netdev", "user,id=n0" + fwd]
     for i in (1, 2):
         if os.path.exists("d%d.img" % i):

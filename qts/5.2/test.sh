@@ -28,6 +28,17 @@ fail()
 	exit 1
 }
 
+# without the lines that have an address or a serial number
+gone()
+{
+	say "FAILED: the VM has gone, waiting for: $1"
+	tail -n 10 "$vm/err" | cut -c 1-200
+	[ ! -f "$vm/log" ] || tr -d '\r' < "$vm/log" |
+	    grep -aviE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|([0-9]{1,3}\.){3}[0-9]|serial|s/n|hwsn|uuid' |
+	    tail -n 25 | cut -c 1-160
+	exit 1
+}
+
 running()
 {
 	kill -0 "$(cat "$vm/run")" 2> /dev/null
@@ -39,7 +50,7 @@ until_ok()
 	limit=$(($(date +%s) + $1)) what=$2
 	shift 2
 	until "$@" > /dev/null 2>&1; do
-		running || { say "FAILED: the VM has gone, waiting for: $what"; exit 1; }
+		running || gone "$what"
 		[ "$(date +%s)" -lt $limit ] || fail "not in time: $what"
 		sleep 10
 	done
