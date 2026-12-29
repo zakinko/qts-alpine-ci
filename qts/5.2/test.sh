@@ -17,6 +17,7 @@ http=$PORT smb=$((PORT + 2)) https=$((PORT + 3)) shell=$((PORT + 9)) files=$((PO
 U=http://127.0.0.1:$http/cgi-bin
 start=$(date +%s)
 stuck=0
+spliced=yes
 exec 3>&1
 
 say()
@@ -184,6 +185,7 @@ services()
 	fi
 	until_ok 3600 "boot finished" booted
 	until_ok 1200 "https" https
+	[ $spliced = no ] || splice
 	until_ok 1200 "SMB: written and read" smb "$password"
 	if smb "$password"x > /dev/null 2>&1; then
 		fail "SMB with a wrong password"
@@ -228,18 +230,19 @@ six_times()
 }
 
 # QTS lets Samba take what a client writes with splice(), and has a switch for
-# it.  smbd has been seen waiting there for a client that waits too.  This only
-# measures; the switch is put back.
+# it.  In the VM an smbd can stay in there and hold the file, with the firmware
+# of QNAP as well as with ours, and then most tries fail.  So measure it as QTS
+# has it, and go on without it: the rest of the test is about other things.  If
+# the NAS itself does this is not known.
 splice()
 {
-	six_times "as it is"
+	six_times "as QTS has it"
 	echo '/sbin/setcfg Samba SPLICE 0; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
 	    guest 1800 || fail "smb.sh restart"
-	until_ok 600 "SMB: written and read, without splice" smb "$password"
+	until_ok 1200 "SMB: written and read, without splice" smb "$password"
 	six_times "without splice"
-	echo '/sbin/setcfg -e Samba SPLICE; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
-	    guest 1800 || fail "smb.sh restart"
-	until_ok 600 "SMB: written and read, with splice again" smb "$password"
+	say "from here on Samba has no splice"
+	spliced=no
 }
 
 # Neither the scripts of rcS run any more, nor services.sh, which hda_monitor
@@ -298,7 +301,6 @@ until_ok 7200 "login" login "$password"
     fail "the volume"
 say "the volume is there"
 services
-splice
 restart
 services
 http=$PORT smb=$((PORT + 2)) afp=$((PORT + 7)) shell=$((PORT + 9)) \
