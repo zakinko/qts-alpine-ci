@@ -44,9 +44,7 @@ class Console:
             if not more:
                 raise ConnectionError('the console is closed')
             self.data += more
-        sys.stdout.write(self.data.decode('utf-8', 'replace').replace('\r', ''))
-        print('guest.py: no answer in time', file=sys.stderr)
-        sys.exit(124)
+        raise TimeoutError('no answer in time')
 
     def line(self, text):
         # the echo of the line has the quotes in it, the answer has not
@@ -68,20 +66,43 @@ def connect(port, seconds):
     sys.exit('guest.py: no connection to the console')
 
 
-def main():
-    port, seconds = int(sys.argv[1]), float(sys.argv[2])
-    script = base64.b64encode(sys.stdin.buffer.read())
-    con = connect(port, seconds)
+def show(data):
+    sys.stdout.write(data.decode('utf-8', 'replace').replace('\r', ''))
+    sys.stdout.flush()
+
+
+def give_up(error):
+    print('guest.py: %s' % error, file=sys.stderr)
+    sys.exit(124 if isinstance(error, TimeoutError) else 1)
+
+
+def send(con, script):
+    """The echo of this may have the password in it, so do not show it."""
+    script = base64.b64encode(script)
     for i in range(0, len(script), 600):
         con.line(b"printf %s '" + script[i:i + 600] + b"' >> " + FILE)
     con.line(b'openssl base64 -d -A -in ' + FILE + b' -out ' + FILE + b'.sh')
+
+
+def main():
+    port, seconds = int(sys.argv[1]), float(sys.argv[2])
+    script = sys.stdin.buffer.read()
     begin, end = new_mark(), new_mark()
-    con.sock.sendall(b' echo %s""%s; sh %s.sh < /dev/null 2>&1; echo %s""%s$?.\n'
-                     % (begin[:4], begin[4:], FILE, end[:4], end[4:]))
-    con.wait(begin + b'\r?\n')
-    out, found = con.wait(end + rb'(\d+)\.')
+    try:
+        con = connect(port, seconds)
+        send(con, script)
+        con.sock.sendall(b' echo %s""%s; sh %s.sh < /dev/null 2>&1; echo %s""%s$?.\n'
+                         % (begin[:4], begin[4:], FILE, end[:4], end[4:]))
+        con.wait(begin + b'\r?\n')
+    except OSError as error:
+        give_up(error)
+    try:
+        out, found = con.wait(end + rb'(\d+)\.')
+    except OSError as error:
+        show(con.data)
+        give_up(error)
+    show(out)
     con.line(b': > ' + FILE + b'; : > ' + FILE + b'.sh')
-    sys.stdout.write(out.decode('utf-8', 'replace').replace('\r', ''))
     sys.exit(int(found.group(1)))
 
 

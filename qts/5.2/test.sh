@@ -24,18 +24,24 @@ say()
 fail()
 {
 	say "FAILED: $*"
-	guest 300 < "$here/state.sh" || :
+	guest 300 < "$here/state.sh" || console
 	exit 1
 }
 
-# without the lines that have an address or a serial number
-gone()
+# what QEMU and the kernel said last, without the lines that have an address or
+# a serial number
+console()
 {
-	say "FAILED: the VM has gone, waiting for: $1"
 	tail -n 10 "$vm/err" | cut -c 1-200
 	[ ! -f "$vm/log" ] || tr -d '\r' < "$vm/log" |
 	    grep -aviE '([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|([0-9]{1,3}\.){3}[0-9]|serial|s/n|hwsn|uuid' |
 	    tail -n 25 | cut -c 1-160
+}
+
+gone()
+{
+	say "FAILED: the VM has gone, waiting for: $1"
+	console
 	exit 1
 }
 
@@ -113,9 +119,9 @@ update()
 	{
 		echo "cd /mnt/HDA_ROOT && mkdir -p update && cd update || exit 1"
 		for f in "$vm"/update/*; do
-			echo "wget -q http://10.0.2.2:$files/${f##*/} || exit 1"
+			echo "wget -q http://10.0.2.2:$files/${f##*/} || { echo no ${f##*/}; df -k .; free; exit 1; }"
 		done
-		echo 'sync; for f in *.cksum; do set -- $(cat $f); [ "$1" = "$(cksum ${f%.cksum} | cut -d" " -f1)" ] || exit 1; done'
+		echo 'sync; for f in *.cksum; do set -- $(cat $f); [ "$1" = "$(cksum ${f%.cksum} | cut -d" " -f1)" ] || { echo "$f: wrong"; exit 1; }; done'
 	} | guest 3000 || fail "the files of the update"
 	kill $server
 	say "the files of the update are on the disk"
