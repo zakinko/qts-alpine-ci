@@ -47,9 +47,33 @@ ssh_as_tester()
 	    tester@127.0.0.1 true
 }
 
+# In the background: if it hangs, the shell of the test has to stay free.
 smb_restart()
 {
-	echo '/etc/init.d/smb.sh restart > /dev/null 2>&1' | guest 900
+	guest 60 <<-'E'
+	(/etc/init.d/smb.sh restart < /dev/null > /dev/null 2>&1 &)
+	sleep 3
+	E
+}
+
+# smb.sh and what it has started: where in the kernel each of them waits
+smb_waits()
+{
+	guest 60 <<-'E'
+	below()
+	{
+		echo "$1 $(cat /proc/$1/comm): $(cat /proc/$1/wchan)"
+		for s in /proc/[0-9]*/status; do
+			if grep -q "^PPid:[[:space:]]*$1$" $s 2> /dev/null; then
+				child=${s#/proc/}
+				(below ${child%/status})
+			fi
+		done
+	}
+	for p in $(ps w | sed -n 's/^ *\([0-9]*\) .*[s]mb\.sh.*/\1/p'); do
+		below $p
+	done 2> /dev/null | head -n 25
+	E
 }
 
 # The log of the connections: a login by SMB has to be in it.
@@ -81,8 +105,16 @@ tools()
 	}
 	d=$(mktemp -d /share/Public/citest.XXXXXX) || exit 1
 	echo x > $d/f
-	setfacl -m u:guest:r $d/f || bad "setfacl"
-	getfacl $d/f 2> /dev/null | grep -q '^user:guest:r--' || bad "getfacl"
+	getfacl $d/f 2> /dev/null | grep -q '^user::rw' || bad "getfacl"
+	# QTS mounts the volume without ACL, and then its own setfacl fails too
+	if why=$(setfacl -m u:guest:r $d/f 2>&1); then
+		getfacl $d/f 2> /dev/null | grep -q '^user:guest:r--' || bad "the ACL"
+	else
+		case $why in
+		*"not supported"*|*"Not supported"*) echo "no ACL on this volume" ;;
+		*) bad "setfacl" ;;
+		esac
+	fi
 	rm -r $d
 	# a slow pipe, as the installers of the apps read it
 	n=$( (printf ab; sleep 1; printf cd) | dd bs=4 count=1 2> /dev/null | wc -c)
@@ -135,9 +167,14 @@ more()
 	try 120 "AFP: written and read" afp_volume "$password" Public
 	try 60 "AFP: not with a wrong password" not afp_volume "${password}x" Public
 	try 120 "AFP: the home" afp_home
-	try 900 "SMB has been restarted" smb_restart
+	try 60 "SMB is restarted" smb_restart
+	within 900 "smb.sh has ended" settled || {
+		failed="$failed; smb.sh does not end"
+		smb_waits || :
+	}
+	# the last login was one with a wrong password; the list takes the one of smb
+	try 300 "SMB: written and read after that" smb "$password"
 	try 300 "SMB: the list of the shares after that" shares
-	try 600 "smb.sh has ended" settled
 	connections || failed="$failed; the log of the connections"
 	http=$http smb=$smb afp=$afp ftp=$ftp shell=$shell \
 	    sh "$here/../ldap.sh" "$vm" admin admin || failed="$failed; LDAP"
