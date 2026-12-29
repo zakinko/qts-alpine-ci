@@ -16,7 +16,7 @@ export PORT=${PORT:-19100}
 http=$PORT smb=$((PORT + 2)) https=$((PORT + 3)) shell=$((PORT + 9)) files=$((PORT + 20))
 U=http://127.0.0.1:$http/cgi-bin
 start=$(date +%s)
-stuck=0
+stuck=0 failed=
 spliced=yes
 exec 3>&1
 
@@ -188,12 +188,13 @@ services()
 	until_ok 3600 "boot finished" booted
 	until_ok 1200 "https" https
 	[ $spliced = no ] || splice
-	until_ok 1200 "SMB: written and read" smb "$password"
+	# SMB does not always answer in the VM: that must not hide the rest
+	try 1200 "SMB: written and read" smb "$password"
 	if smb "$password"x > /dev/null 2>&1; then
 		fail "SMB with a wrong password"
 	fi
 	# this also puts the right password into $vm/auth again, for shares()
-	until_ok 600 "SMB: written and read, after a wrong password" smb "$password"
+	try 600 "SMB: written and read, after a wrong password" smb "$password"
 	list
 	{ printf "P='%s'\n" "$password"; cat "$here/nfs.sh"; } | guest 3600 ||
 	    fail "NFS"
@@ -212,11 +213,11 @@ shares()
 
 list()
 {
-	until_ok 1200 "SMB: the list of the shares" shares
+	try 1200 "SMB: the list of the shares" shares
 	echo '/etc/init.d/smb.sh restart > /dev/null 2>&1' | guest 1800 ||
 	    fail "smb.sh restart"
-	until_ok 600 "SMB: the list, after smb.sh restart" shares
-	until_ok 600 "SMB: written and read" smb "$password"
+	try 600 "SMB: the list, after smb.sh restart" shares
+	try 600 "SMB: written and read" smb "$password"
 }
 
 # six_times WHAT: put and get the file six times, and print the seconds of each
@@ -240,11 +241,11 @@ six_times()
 splice()
 {
 	# Samba is started again now and then, some time after the boot
-	until_ok 1200 "SMB: written and read, as QTS has it" smb "$password"
+	try 1200 "SMB: written and read, as QTS has it" smb "$password"
 	six_times "as QTS has it"
 	echo '/sbin/setcfg Samba SPLICE 0; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
 	    guest 1800 || fail "smb.sh restart"
-	until_ok 1200 "SMB: written and read, without splice" smb "$password"
+	try 1200 "SMB: written and read, without splice" smb "$password"
 	six_times "without splice"
 	say "from here on Samba has no splice"
 	spliced=no
@@ -311,4 +312,5 @@ services
 http=$PORT smb=$((PORT + 2)) afp=$((PORT + 7)) shell=$((PORT + 9)) \
     sh "$here/../ldap.sh" "$vm" tester "$password" || fail "LDAP"
 say "LDAP"
+[ -z "$failed" ] || fail "$failed"
 say "all passed"

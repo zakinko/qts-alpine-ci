@@ -6,11 +6,17 @@ umask 077
 mkdir -p /root/volume /tmp/.qcli
 cd /root/volume || exit 1
 
+# While the boot goes on, a login may fail just after one that has worked.
 printf %s "$P" | openssl base64 -A > pw
-sid=$(curl -s -m 120 --data-urlencode user=tester --data-urlencode pwd@pw \
+i=0
+until sid=$(curl -s -m 120 --data-urlencode user=tester --data-urlencode pwd@pw \
     $B/authLogin.cgi | sed -n 's/.*<authSid><!\[CDATA\[\([^]]*\).*/\1/p')
+    [ -n "$sid" ]; do
+	i=$((i + 1))
+	[ $i -lt 60 ] || { : > pw; echo "no login"; exit 1; }
+	sleep 10
+done
 : > pw
-[ -n "$sid" ] || { echo "no login"; exit 1; }
 
 qcli_volume -c lv_type=3 diskID=00000001,00000002 raidLevel=1 SSDCache=no \
     Alias=citest encrypt=no Threshold=10 sid="$sid" | sed "s/$sid/SID/g"
