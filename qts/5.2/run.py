@@ -11,6 +11,11 @@ one after them is a root shell, for ci/guest.py.
 The PCI driver of the SoC takes the interrupt of a device from its config space,
 where the boot loader leaves it, and does not know of I/O ports.  So this writes
 both, before the first instruction runs.
+
+The network card is a virtio one, and mkov.sh loads its driver.  QTS would load
+the one of e1000e by itself, but with that card and this kernel some transfers
+of 5 MB to the NAS stop on the way, also without anything of QTS: 3 of 8, and
+none of 43 with virtio.
 """
 import os
 import socket
@@ -40,7 +45,7 @@ def options(argv):
             "-device", "pci-serial,addr=%d,chardev=con" % CON,
             "-device", "pci-serial,addr=%d,chardev=mcu" % MCU,
             "-device", "ich9-ahci,id=ah,addr=%d" % AHCI,
-            "-device", "e1000e,addr=%d,netdev=n0,mac=52:54:00:13:1f:01,romfile=" % NIC,
+            "-device", "virtio-net-pci,addr=%d,netdev=n0,mac=52:54:00:13:1f:01,romfile=" % NIC,
             "-netdev", "user,id=n0" + fwd]
     for i in (1, 2):
         if os.path.exists("d%d.img" % i):

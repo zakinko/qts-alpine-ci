@@ -29,6 +29,10 @@ umount /proc
 for f in sysfs:sys devtmpfs:dev; do
 	mount -t ${f%:*} none $root/${f#*:}
 done
+# the network card of run.py; QTS loads this driver only on a virtual machine
+for m in virtio virtio_ring virtio_pci virtio_net; do
+	/bin/busybox_1.19.4 insmod $root/lib/modules/4.2.8/$m.ko
+done
 # Nobody answers at the port of the microcontroller, and QTS waits for minutes
 # each time it asks.  Without the device it goes on at once.
 rm -f $root/dev/ttyS1

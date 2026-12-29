@@ -98,6 +98,17 @@ def path(name):
     return struct.pack(">BIH", 3, 0x08000103, len(raw)) + raw
 
 
+def volumes(dsi):
+    """FPGetSrvrParms: the names of the volumes that this user gets."""
+    data = dsi.afp(struct.pack(">BB", 16, 0))
+    names, at = [], 5                       # after the time and the count
+    for _ in range(data[4]):
+        size = data[at + 1]                 # after the flags
+        names.append(data[at + 2:at + 2 + size].decode("utf-8", "replace"))
+        at += 2 + size
+    return names
+
+
 def put_and_get(dsi, volume):
     data = os.urandom(100000)
     ask = struct.pack(">BBH", 24, 0, 0x20) + pascal(volume)
@@ -124,6 +135,7 @@ def main():
     print("login: %d" % error)
     if error:
         return 1
+    print("volumes: " + " ".join(volumes(dsi)))
     same = put_and_get(dsi, volume)
     print("the same data came back: %s" % same)
     try:

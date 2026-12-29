@@ -188,7 +188,14 @@ i=0
 until grep -q 'came back: True' "$out/afp"; do
 	i=$((i + 1))
 	[ $i -lt 12 ] || {
+		grep '^volumes' "$out/afp" || :
 		tail -n 1 "$out/afp"
+		guest 120 <<-'E' || :
+		sed -n '/^\[Public\]/,$p' /etc/afp.conf | sed '1n;/^\[/,$d' |
+		    head -n 20
+		grep '^\[' /etc/afp.conf | head -n 20
+		ls -ld /share/Public
+		E
 		fail "AFP does not give the data back"
 	}
 	sleep 10
