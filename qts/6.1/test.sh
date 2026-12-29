@@ -61,6 +61,7 @@ disk()
 
 boot()
 {
+	rm -f "$vm/console.log"
 	# shellcheck disable=SC2046
 	qemu-system-x86_64 $(machine) -display none -no-reboot \
 	    -kernel "$vm/bzImage" -initrd "$vm/initrd" \
@@ -73,6 +74,7 @@ boot()
 	    -device e1000e,netdev=n,romfile= \
 	    -serial "file:$vm/console.log" \
 	    -serial tcp:127.0.0.1:$serial,server,nowait \
+	    -monitor "unix:$vm/monitor,server,nowait" \
 	    < /dev/null > "$vm/qemu.log" 2>&1 &
 	echo $! > "$vm/pid"
 	say "started"
@@ -175,17 +177,33 @@ poweroff()
 
 booted()
 {
-	grep -aq 'boot finished' "$vm/console.log"
+	said 'boot finished'
 }
 
-# QTS asks for no address by itself in the first start here.  Until it is known
-# why, say what it did and ask for it.
+said()
+{
+	tr -d '\r' < "$vm/console.log" | grep -aq "$1"
+}
+
+# replug: take the network cable out and put it back
+replug()
+{
+	for state in off on; do
+		echo "set_link n $state" |
+		    nc -N -w 2 -U "$vm/monitor" > /dev/null || :
+		sleep 10
+	done
+	say "the network cable: out and in again"
+}
+
+# Without a disk QTS asks for an address when it hears that the cable is in.
+# The card of the VM has its link before anybody listens, so say it again.
 first_page()
 {
-	if ! (until_ok 1000 "the page of the setup" answers); then
-		say "going on, with an address from state.sh"
-		until_ok 120 "the page of the setup" answers
-	fi
+	until_ok 1500 "QTS waits for the setup" said 'default password for "admin"'
+	sleep 30
+	answers > /dev/null 2>&1 || replug
+	until_ok 300 "the page of the setup" answers
 }
 
 sudo apt-get update -q > /dev/null
