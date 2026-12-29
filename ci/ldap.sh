@@ -183,7 +183,17 @@ echo '/sbin/setcfg Appletalk Enable TRUE; /etc/init.d/atalk.sh restart > /dev/nu
     guest 1200 || :
 wait_for "AFP" afp_login "$user" "$password"
 grep '^status' "$out/afp"
-grep -q 'came back: True' "$out/afp" || fail "AFP does not give the data back"
+# the volumes can come later than the login
+i=0
+until grep -q 'came back: True' "$out/afp"; do
+	i=$((i + 1))
+	[ $i -lt 12 ] || {
+		tail -n 1 "$out/afp"
+		fail "AFP does not give the data back"
+	}
+	sleep 10
+	afp_login "$user" "$password" || :
+done
 echo "AFP: written and read"
 
 # 1 is LDAPS.  slapd takes no password in the clear.

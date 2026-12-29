@@ -23,6 +23,17 @@ for i in 1 2; do
 	awk '$2 ~ /:01BD$/ && $4 != "0A" { print $4, $5 }' /proc/net/tcp /proc/net/tcp6
 	sleep 2
 done
+# When this makes the client go on, a packet or an interrupt had been lost.
+net()
+{
+	echo "$1: $(cat /sys/class/net/eth0/statistics/rx_packets) packets in," \
+	    "$(cat /sys/class/net/eth0/statistics/tx_packets) out," \
+	    "$(awk '/eth0/ { n += $2 } END { print n + 0 }' /proc/interrupts) interrupts"
+}
+net "before a ping"
+ping -c 3 10.0.2.2 2> /dev/null | grep -o '[0-9]* packets received'
+net "after a ping"
+awk '$2 ~ /:01BD$/ && $4 != "0A" { print $4, $5 }' /proc/net/tcp /proc/net/tcp6
 echo "min receivefile size: $(/sbin/getcfg global 'min receivefile size' -d none -f /etc/config/smb.conf)"
 echo "== the scripts of Samba and of the users"
 ps w | grep -o '[/]etc/init.d/[a-z0-9_]*\.sh [a-z_]*\|[s]amba4\.sh [a-z_]*' | sort | uniq -c

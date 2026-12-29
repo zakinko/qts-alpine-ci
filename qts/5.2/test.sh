@@ -154,7 +154,7 @@ client()
 	{ smbclient "$@" -p $smb -A "$vm/auth" -m SMB3 -t 120 && rc=0 || rc=$?
 	  echo $rc > "$vm/rc"; } &
 	asked=$!
-	i=0
+	i=0 from=$(date +%s)
 	until [ -s "$vm/rc" ]; do
 		sleep 1
 		i=$((i + 1))
@@ -164,6 +164,8 @@ client()
 		  guest 120 < "$here/smbstate.sh"; } >&3 2>&3 || :
 	done
 	wait $asked
+	[ $i -lt 45 ] ||
+	    say "SMB: the end after $(($(date +%s) - from)) s, status $(cat "$vm/rc")" >&3
 	return "$(cat "$vm/rc")"
 }
 
@@ -222,11 +224,12 @@ six_times()
 {
 	seconds=
 	for i in 1 2 3 4 5 6; do
-		from=$(date +%s)
+		began=$(date +%s)
 		smb "$password" > /dev/null 2>&1 && ok= || ok=" (fails)"
-		seconds="$seconds $(($(date +%s) - from))$ok"
+		seconds="$seconds $(($(date +%s) - began))$ok"
 	done
 	say "SMB six times, $1:$seconds"
+	{ printf "P='%s'\n" "$password"; cat "$here/smbself.sh"; } | guest 1200 || :
 }
 
 # QTS lets Samba take what a client writes with splice(), and has a switch for
@@ -236,6 +239,8 @@ six_times()
 # the NAS itself does this is not known.
 splice()
 {
+	# Samba is started again now and then, some time after the boot
+	until_ok 1200 "SMB: written and read, as QTS has it" smb "$password"
 	six_times "as QTS has it"
 	echo '/sbin/setcfg Samba SPLICE 0; /etc/init.d/smb.sh restart > /dev/null 2>&1' |
 	    guest 1800 || fail "smb.sh restart"

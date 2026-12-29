@@ -10,7 +10,8 @@ cat /proc/[0-9]*/smaps 2> /dev/null | awk '
 		if ($0 ~ /\[stack\]/) stack = 1
 		else if (stack) { done(); stack = 0 }
 		if ($0 ~ /ld-musl/) libc = "musl"
-		if (name == "" && $6 != "") { name = $6; sub(/.*\//, "", name) }
+		# ARM has [sigpage] and [vectors] behind the stack
+		if (name == "" && $6 ~ /^\//) { name = $6; sub(/.*\//, "", name) }
 	}
 	/^(Private_Dirty|Private_Clean|Swap):/ { kb += $2 }
 	function done() {
