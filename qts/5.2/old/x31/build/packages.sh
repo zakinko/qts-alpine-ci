@@ -8,7 +8,7 @@ names="musl busybox bash tar bzip2 coreutils util-linux-misc partx acl attr
     rsync wget lsof zip unzip screen inotify-tools usbutils ethtool dosfstools
     exfatprogs parted sysstat libjpeg-turbo-utils jq logrotate iw
     wireless-tools radvd ca-certificates-bundle stunnel libtirpc
-    libcap2 libevent libuuid acl-libs bstring db iniparser-libs
+    libcap2 libevent libuuid acl-libs bstring db iniparser
     libgcrypt"
 if [ "$1" = -l ]; then
 	echo $names

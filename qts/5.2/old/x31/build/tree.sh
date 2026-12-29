@@ -7,7 +7,7 @@
 #	ext/	the files of rootfs_ext of the firmware
 #	ar/	an Alpine for armv7 with the packages of packages.sh
 #	pk/	what aport.sh made: nfs-qts, rpcbind-qts, netatalk-qts,
-#		musl-nscd, 7zip-qts, samba-qts
+#		musl-nscd, 7zip-qts, samba-qts, bash-qts, tar-qts
 #	smb4/	samba4.tbz of the firmware
 #	ldmusl	of musl.sh
 #
@@ -35,7 +35,7 @@ rm -rf n
 mkdir n
 cp -a ird n/ird
 cp -a ext n/ext
-for p in nfs-qts rpcbind-qts netatalk-qts musl-nscd 7zip-qts samba-qts; do cp -a "pk/$p/." ar/; done
+for p in bash-qts tar-qts nfs-qts rpcbind-qts netatalk-qts musl-nscd 7zip-qts samba-qts; do cp -a "pk/$p/." ar/; done
 
 # take TREE PATH...: programs and their libraries into TREE/alp
 take()

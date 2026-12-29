@@ -1,0 +1,37 @@
+# tar of Alpine, with the patch for the links of QTS
+pkgname=tar-qts
+pkgver=1.35
+pkgrel=0
+pkgdesc="Utility used to store, backup, and transport files, for QTS"
+url="https://www.gnu.org/software/tar/"
+arch="all"
+license="GPL-3.0-or-later"
+makedepends_host="acl-dev"
+source="https://ftp.gnu.org/gnu/tar/tar-$pkgver.tar.xz
+	ignore-apk-tools-checksums.patch
+	tar-keep-directory-symlink.patch
+	"
+builddir="$srcdir/tar-$pkgver"
+
+build() {
+	gl_cv_func_gettimeofday_clobber=no \
+	gl_cv_func_tzset_clobber=no \
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--localstatedir=/var \
+		--disable-nls
+	make
+}
+
+package() {
+	install -Dm755 src/tar "$pkgdir"/bin/tar
+}
+
+sha512sums="
+8b84ed661e6c878fa33eb5c1808d20351e6f40551ac63f96014fb0d0b9c72d5d94d8865d39e36bcb184fd250f84778a3b271bbd8bd2ceb69eece0c3568577510  tar-1.35.tar.xz
+e60c479c41e8f9bdfbc933857e26b3b7844fb04021a7d4a9cbd7fb44cc2acac98ea109a41dca38bff9b388eac8e17348310e42eb3c70fe5594d83ee0aca27102  ignore-apk-tools-checksums.patch
+00ebd12895f0e4755a8bd44aa81081efbaeed940dd63783c787482b8760170c4c5bd5709473b27f1ba1e8b67d8384683bf32e8a12dcc5222c4bfc610fb814488  tar-keep-directory-symlink.patch
+"
