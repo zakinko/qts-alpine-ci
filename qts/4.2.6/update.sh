@@ -18,7 +18,9 @@ status=0
 mkdir -p /tmp/citest
 for part in /dev/sdx2 /dev/sdx3; do
 	mount -t ext2 -o ro $part /tmp/citest || { echo "$part: no mount"; status=1; continue; }
+	# in the official one, a name comes with the path it was built in
 	while read -r sum size name; do
+		name=${name##*/}
 		set -- $(/sbin/cksum /tmp/citest/boot/$name)
 		[ "$1 $2" = "$sum $size" ] || { echo "$part: $name is wrong"; status=1; }
 	done < /tmp/parts
@@ -26,6 +28,8 @@ for part in /dev/sdx2 /dev/sdx3; do
 	umount /tmp/citest
 done
 [ $rc = 0 ] || status=1
+# the first setup leaves FTP off, with the firmware of QNAP too
+/sbin/setcfg FTP Enable TRUE
 [ $status = 0 ] || grep -i 'error\|fail\|update' /tmp/citest.log | cut -c 1-160 | tail -n 20
 sync
 exit $status

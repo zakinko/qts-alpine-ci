@@ -48,3 +48,7 @@ if ! pidof proftpd > /dev/null; then
 	/usr/local/sbin/proftpd -t 2>&1 | grep -i 'error\|fatal\|not found' |
 	    cut -c1-160 | head -n 5
 fi
+if ! pidof nmbd > /dev/null; then
+	echo "== nmbd is not there, the end of its log"
+	tail -n 12 /var/log/log.nmbd | cut -c1-160
+fi
