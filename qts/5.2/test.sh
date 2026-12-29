@@ -16,6 +16,8 @@ export PORT=${PORT:-19100}
 http=$PORT smb=$((PORT + 2)) https=$((PORT + 3)) shell=$((PORT + 9)) files=$((PORT + 20))
 U=http://127.0.0.1:$http/cgi-bin
 start=$(date +%s)
+stuck=0
+exec 3>&1
 
 say()
 {
@@ -69,7 +71,7 @@ until_ok()
 
 boot()
 {
-	TIME=20000 python3 -I "$here/run.py" "$vm" < /dev/null > "$vm/err" 2>&1 &
+	TIME=20000 python3 -I "$here/run.py" "$vm" < /dev/null > "$vm/err" 2>&1 3>&- &
 	echo $! > "$vm/run"
 	say "started"
 }
@@ -143,12 +145,33 @@ https()
 	[ "$(curl -skL -m 60 -o /dev/null -w '%{http_code}' https://127.0.0.1:$https/)" = 200 ]
 }
 
+# client ARGUMENT...: smbclient with $vm/auth.  When it has no answer after 45
+# seconds, print what Samba waits for: a second try may work and would hide it.
+client()
+{
+	rm -f "$vm/rc"
+	{ smbclient "$@" -p $smb -A "$vm/auth" -m SMB3 -t 120 && rc=0 || rc=$?
+	  echo $rc > "$vm/rc"; } &
+	asked=$!
+	i=0
+	until [ -s "$vm/rc" ]; do
+		sleep 1
+		i=$((i + 1))
+		[ $i -eq 45 ] && [ $stuck -lt 4 ] || continue
+		stuck=$((stuck + 1))
+		{ say "no answer from SMB for 45 s"
+		  guest 120 < "$here/smbstate.sh"; } >&3 2>&3 || :
+	done
+	wait $asked
+	return "$(cat "$vm/rc")"
+}
+
 # smb PASSWORD: put a file on the share and get it back
 smb()
 {
 	(umask 077; printf 'username=tester\npassword=%s\n' "$1" > "$vm/auth")
 	: > "$vm/back"
-	smbclient //127.0.0.1/Public -p $smb -A "$vm/auth" -m SMB3 -t 120 \
+	client //127.0.0.1/Public \
 	    -c "put $vm/data citest; get citest $vm/back; del citest" &&
 	    cmp "$vm/data" "$vm/back"
 }
@@ -180,7 +203,7 @@ services()
 # before the restart must not stay, see smb() in old/419/build/scripts.py.
 shares()
 {
-	smbclient -L //127.0.0.1 -p $smb -A "$vm/auth" -m SMB3 -t 120 | grep -q Public
+	client -L //127.0.0.1 > "$vm/list" && grep -q Public "$vm/list"
 }
 
 list()

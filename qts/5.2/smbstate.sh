@@ -1,0 +1,25 @@
+# In the VM, while a client of SMB gets no answer: what Samba and those that it
+# asks wait for.  Names, numbers and states only.
+
+echo "up: $(cut -d. -f1 /proc/uptime) s, load: $(cut -d' ' -f1-3 /proc/loadavg)"
+grep '^MemAvailable' /proc/meminfo
+echo "== pid < parent, state, ticks of the CPU, name: where in the kernel, what it holds"
+for p in /proc/[0-9]*; do
+	name=$(cat $p/comm 2> /dev/null) || continue
+	case $name in
+	*smb*|nmbd|winbind*|wb*|samba*|rpcd_*|nscd|nslcd|cleanupd|lpqd) ;;
+	*) continue ;;
+	esac
+	state=$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' $p/status 2> /dev/null)
+	parent=$(sed -n 's/^PPid:[[:space:]]*//p' $p/status 2> /dev/null)
+	ticks=$(sed 's/.*) //' $p/stat 2> /dev/null | awk '{ print $12 + $13 }')
+	call=$(cut -d' ' -f1,2 $p/syscall 2> /dev/null)
+	echo "${p#/proc/} < $parent $state $ticks $name: $(cat $p/wchan 2> /dev/null) $call," \
+	    "$(ls $p/fd 2> /dev/null | wc -l) files"
+done
+echo "== the scripts of Samba and of the users"
+ps w | grep -o '[/]etc/init.d/[a-z0-9_]*\.sh [a-z_]*\|[s]amba4\.sh [a-z_]*' | sort | uniq -c
+grep -E '^(passwd|group|hosts):' /etc/nsswitch.conf
+ls /var/run/nscd 2> /dev/null
+echo "== connections to 445, by the state (01 is open, 08 is closed by the client)"
+awk '$2 ~ /:01BD$/ { print $4 }' /proc/net/tcp /proc/net/tcp6 | sort | uniq -c
