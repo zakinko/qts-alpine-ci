@@ -10,16 +10,18 @@ license="GPL-2.0-or-later"
 options="!check !fhs"
 makedepends="openssl-dev gettext-dev"
 source="proftpd-$pkgver.tar.gz::https://github.com/proftpd/proftpd/archive/v$pkgver.tar.gz
-	mod_qts.c qts_ntlm.h tls-nocertrequest.patch directory-twice.patch"
+	mod_qts.c qts_ntlm.h qts_binding.h tls-nocertrequest.patch directory-twice.patch"
 builddir="$srcdir/proftpd-$pkgver"
 
 prepare() {
 	default_prepare
 	cp "$srcdir"/mod_qts.c contrib/
 	cp "$srcdir"/qts_ntlm.h include/
+	cp "$srcdir"/qts_binding.h include/
 }
 
 build() {
+	export CPPFLAGS="$CPPFLAGS -DQTS_BINDING"
 	./configure \
 		--build=$CBUILD \
 		--host=$CHOST \

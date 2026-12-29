@@ -3,6 +3,11 @@
 # smbd of QNAP; vfs_recycle does it now, and with our patch it reads "recycle bin" of each share.
 import os, sys
 
+sys.dont_write_bytecode = True
+h = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(h, '../../419/build'))
+from scripts import RPCD, change
+
 RECYCLE = r'''	if [ "x`/sbin/getcfg "Network Recycle Bin" Enable -u -d FALSE`" = "xTRUE" ]; then
 		vfs_objects="`/sbin/getcfg global "vfs objects" -d "" -f ${CONFIG}`"
 		/sbin/setcfg global "vfs objects" "${vfs_objects:+$vfs_objects }recycle" -f ${CONFIG}
@@ -27,6 +32,11 @@ def main():
         sys.exit(f'{path}: not the script of 4.2.6')
     with open(path, 'w', encoding='latin-1', newline='') as f:
         f.write(raw.replace(PLACE, PLACE.replace('\t_fix', RECYCLE + '\t_fix')))
+    # samba-dcerpcd of Samba 4.16 and later is no child of smbd: see RPCD
+    change(path, [
+        (1, r'^_disable_GPO\(\)', lambda m: RPCD + m.group(0)),
+        (1, r'^\t\techo " nmbd\."\n', lambda m: m.group(0) + '\t\t_stop_rpcd\n'),
+        (1, r'^\t/bin/rm /usr/local/samba/var/run/\* -rf > /dev/null 2>&1\n', lambda m: '\t_stop_rpcd\n' + m.group(0))])
     # the libraries that samba.sh puts in the package
     with open(os.path.join(sys.argv[1], 'etc/ld-musl-i386.path'), 'a', encoding='ascii') as f:
         f.write('/usr/local/samba/alp/lib:/usr/local/samba/alp/usr/lib\n')

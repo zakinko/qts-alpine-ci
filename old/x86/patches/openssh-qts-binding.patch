@@ -1,0 +1,27 @@
+"Service Binding" of QTS, which the sshd of QNAP asked getbindaddr about: a
+connection to an address that the service may not use is closed at once.
+Needs files/qts_binding.h.
+
+--- a/sshd-session.c
++++ b/sshd-session.c
+@@ -95,6 +95,7 @@
+ #include "sk-api.h"
+ #include "srclimit.h"
+ #include "dh.h"
++#include "qts_binding.h"
+ 
+ /* Re-exec fds */
+ #define REEXEC_DEVCRYPTO_RESERVED_FD	(STDERR_FILENO + 1)
+@@ -1185,6 +1186,12 @@
+ 	    rdomain == NULL ? "" : " rdomain \"",
+ 	    rdomain == NULL ? "" : rdomain,
+ 	    rdomain == NULL ? "" : "\"");
++	if (ssh_packet_connection_is_on_socket(ssh) &&
++	    !qts_binding_allows_fd("SSH", sock_in)) {
++		logit("Connection from %s closed: %s is not an address for SSH",
++		    remote_ip, laddr);
++		cleanup_exit(255);
++	}
+ 	free(laddr);
+ 
+ 	/*

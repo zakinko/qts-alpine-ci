@@ -16,6 +16,9 @@
  */
 #include "conf.h"
 #include "privs.h"
+#ifdef QTS_BINDING
+#include "qts_binding.h"
+#endif
 
 #include <limits.h>
 #include <sys/ipc.h>
@@ -907,6 +910,14 @@ qts_auth_domain(cmd_rec *cmd)
 static int
 qts_sess_init(void)
 {
+#ifdef QTS_BINDING
+	if (session.c != NULL && !qts_binding_allows_fd("FTP", session.c->rfd)) {
+		pr_log_pri(PR_LOG_NOTICE, "%s is not an address for FTP",
+		    pr_netaddr_get_ipstr(session.c->local_addr));
+		pr_session_disconnect(&qts_module, PR_SESS_DISCONNECT_CONFIG_ACL,
+		    NULL);
+	}
+#endif
 	pr_event_register(&qts_module, "mod_auth.authentication-code",
 	    qts_auth_ev, NULL);
 	pr_event_register(&qts_module, "core.chroot", qts_chroot_ev, NULL);

@@ -72,6 +72,7 @@ services()
 	try 300 "NFS: written and read" nfs
 	try 300 "SSH" ssh admin
 	refused ssh
+	try 600 "smb.sh has ended" settled
 	guest 300 < "$here/../services.sh" || failed="$failed; services"
 	[ -z "$failed" ] || fail "$failed"
 	say "services"
@@ -80,6 +81,12 @@ services()
 booted()
 {
 	echo '[ -s /tmp/.boot_fin ]' | guest 60
+}
+
+# a new user or a right to a share starts Samba again, and nmbd comes last
+settled()
+{
+	echo '! ps w | grep -q "[s]mb\.sh"' | guest 60
 }
 
 sudo apt-get update -q > /dev/null

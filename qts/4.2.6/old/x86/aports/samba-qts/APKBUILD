@@ -31,10 +31,17 @@ _patches="disable-compile-error-test.patch
 	samba-qts-smbpasswd.patch
 	samba-qts-uid.patch
 	samba-qts-smbstatus.patch
+	samba-qts-binding.patch
 	samba-qts-4.2-no-expiry.patch"
 source="https://download.samba.org/pub/samba/stable/samba-$pkgver.tar.gz
-	$_patches"
+	$_patches
+	qts_binding.h"
 builddir="$srcdir/samba-$pkgver"
+
+prepare() {
+	default_prepare
+	cp "$srcdir"/qts_binding.h source3/smbd/
+}
 
 build() {
 	local p=/usr/local/samba

@@ -87,15 +87,19 @@ mv $s/v*.tar.gz "$s/avahi-$(cd $s && echo v*.tar.gz | sed 's/^v//')"
 [ -f $s/bash-5.3.tar.gz ] || mv $s/bash-5.3*.tar.gz $s/bash-5.3.tar.gz
 cp $old/patches/musl-qnap-syscall-numbers.patch $s/musl/qnap-syscall-numbers.patch
 cp old/419/patches/musl/nscd-socket-of-its-own.patch $s/musl/
-for p in rlimit-sandbox-on-linux qts-admin qts-connlog; do
+for p in rlimit-sandbox-on-linux qts-admin qts-connlog qts-binding; do
 	cp $old/patches/openssh-$p.patch $s/$p.patch
 done
 cp $old/patches/bash-qts-source-cwd.patch $old/patches/netatalk-qts.patch \
+    $old/patches/netatalk-qts-binding.patch \
+    $old/patches/netatalk-reload-at-once.patch $old/files/qts_binding.h \
+    old/419/aports/netatalk-qts/qts-4.3-home.patch \
     $old/patches/tar-keep-directory-symlink.patch $old/nfs/qts-shares.patch \
     $old/ntlm/qts_ntlm.h $old/pidof/pidof.c $s/
-aport samba-qts $old/patches/samba-*.patch
-aport proftpd-qts $old/ftp/* $old/ntlm/qts_ntlm.h
-aport apache2-qts $old/web/proxy-not-a-header.patch
+aport samba-qts $old/patches/samba-*.patch $old/files/qts_binding.h
+aport proftpd-qts $old/ftp/* $old/ntlm/qts_ntlm.h $old/files/qts_binding.h
+aport apache2-qts $old/web/proxy-not-a-header.patch \
+    $old/web/qts-binding.patch $old/files/qts_binding.h
 f=mod-auth-external-8253b3b514838d281ff1bdb5d10b3dd5c91fda29.tar.gz
 wget -q -O $s/apache2-qts/$f \
     https://github.com/phokz/mod-auth-external/archive/${f#mod-auth-external-}

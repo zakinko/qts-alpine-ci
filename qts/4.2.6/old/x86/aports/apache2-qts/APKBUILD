@@ -16,8 +16,15 @@ options="!check !fhs"
 makedepends="apr-dev apr-util-dev autoconf automake openssl-dev pcre2-dev zlib-dev linux-headers"
 source="https://archive.apache.org/dist/httpd/httpd-$_httpd.tar.bz2
 	mod-auth-external-$_ext.tar.gz::https://github.com/phokz/mod-auth-external/archive/$_ext.tar.gz
-	proxy-not-a-header.patch"
+	proxy-not-a-header.patch
+	qts-binding.patch
+	qts_binding.h"
 builddir="$srcdir/httpd-$_httpd"
+
+prepare() {
+	default_prepare
+	cp "$srcdir"/qts_binding.h server/
+}
 
 build() {
 	local p=/usr/local/apache

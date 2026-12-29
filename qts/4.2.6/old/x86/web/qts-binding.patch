@@ -1,0 +1,48 @@
+"Service Binding" of QTS, which the libapr of QNAP asked getbindaddr about: a
+connection to an address that the service may not use is closed at once.
+Needs files/qts_binding.h.
+
+--- a/server/core.c
++++ b/server/core.c
+@@ -55,6 +55,7 @@
+ #include "mod_proxy.h"
+ #include "ap_listen.h"
+ #include "ap_regex.h"
++#include "qts_binding.h"
+ 
+ #include "mod_so.h" /* for ap_find_loaded_module_symbol */
+ 
+@@ -5147,6 +5148,9 @@
+ 
+     return OK;
+ }
++
++/* read again when getbindaddr -refresh restarts Apache after a change */
++static struct qts_binding qts_allowed;
+ 
+ static int core_post_config(apr_pool_t *pconf, apr_pool_t *plog, apr_pool_t *ptemp, server_rec *s)
+ {
+@@ -5161,6 +5165,9 @@
+     ap_setup_make_content_type(pconf);
+     ap_setup_auth_internal(ptemp);
+     ap_setup_ssl_optional_fns(pconf);
++    /* The programs with other names serve the management pages. */
++    qts_binding_read(&qts_allowed, strcmp(s->process->short_name, "apache")
++                     ? "WEBMAN" : "WEBPAGE");
+     if (!sys_privileges) {
+         ap_log_error(APLOG_MARK, APLOG_CRIT, 0, NULL, APLOGNO(00136)
+                      "Server MUST relinquish startup privileges before "
+@@ -5374,6 +5381,13 @@
+     ap_set_core_module_config(net->c->conn_config, csd);
+     ap_add_input_filter_handle(ap_core_input_filter_handle, net, NULL, net->c);
+     ap_add_output_filter_handle(ap_core_output_filter_handle, net, NULL, net->c);
++
++    if (!qts_binding_allows(&qts_allowed,
++                            (const struct sockaddr *)&c->local_addr->sa)) {
++        ap_log_cerror(APLOG_MARK, APLOG_INFO, 0, c,
++                      "%s is not an address for this service", c->local_ip);
++        c->aborted = 1;
++    }
+     return DONE;
+ }
+ 

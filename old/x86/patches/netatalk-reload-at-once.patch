@@ -1,0 +1,27 @@
+SIGHUP ends the poll() of the main loop with EINTR, and the loop went back to
+poll() before it looked at reloadconfig: the configuration was only read again
+when the next client came, and that client lost its connection.
+
+--- a/etc/afpd/main.c
++++ b/etc/afpd/main.c
+@@ -536,13 +536,15 @@
+          *    EINTR is the most frequent non-event (every signal during poll),
+          *    so short-circuit back to poll immediately. */
+         if (ret < 0) {
+-            if (saveerrno == EINTR) {
++            if (saveerrno != EINTR) {
++                LOG(log_error, logtype_afpd, "main: can't wait for input: %s",
++                    strerror(saveerrno));
++                break;
++            }
++
++            if (!reloadconfig) {
+                 continue;
+             }
+-
+-            LOG(log_error, logtype_afpd, "main: can't wait for input: %s",
+-                strerror(saveerrno));
+-            break;
+         }
+
+         /* 3. Config reload */

@@ -1,0 +1,28 @@
+"Service Binding" of QTS, which the smbd of QNAP asked getbindaddr about: a
+connection to an address that the service may not use is closed at once.
+Needs files/qts_binding.h.
+
+--- a/source3/smbd/smb2_process.c
++++ b/source3/smbd/smb2_process.c
+@@ -49,6 +49,7 @@
+ #include "lib/util/time_basic.h"
+ #include "source3/lib/substitute.h"
+ #include "source3/smbd/dir.h"
++#include "source3/smbd/qts_binding.h"
+ 
+ /* Internal message queue for deferred opens. */
+ struct pending_message_list {
+@@ -1305,6 +1306,13 @@
+ 			__location__, strerror(saved_errno)));
+ 		TALLOC_FREE(frame);
+ 		return map_nt_error_from_unix_common(saved_errno);
++	}
++
++	if (!qts_binding_allows_fd("CIFS", sock_fd)) {
++		DBG_NOTICE("%s is not an address for this service\n",
++			   tsocket_address_string(local_address, talloc_tos()));
++		TALLOC_FREE(frame);
++		return NT_STATUS_CONNECTION_REFUSED;
+ 	}
+ 
+ 	if (tsocket_address_is_inet(remote_address, "ip")) {

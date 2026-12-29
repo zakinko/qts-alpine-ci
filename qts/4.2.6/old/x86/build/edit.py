@@ -24,14 +24,6 @@ KEYS = r'''generte_ssh_key()
 
 @LINKS@}
 
-listen_address()
-{
-	# the sshd of QNAP asked getbindaddr itself
-	for _addr in `/sbin/getbindaddr SSH 2>/dev/null`; do
-		echo -n "-o ListenAddress=$_addr "
-	done
-}
-
 set_option()'''
 
 CONF = r'''update_sshd_config()
@@ -84,7 +76,6 @@ def main():
     change(os.path.join(init, 'login.sh'), [
         (r'generte_ssh_key\(\)\n\{.*?\n\t\tif \[ -d /etc/config/ssh \]; then\n(.*?)\t\tfi\n.*?\n\}\n\nset_option\(\)', keys),
         (r'update_sshd_config\(\)\n\{\n', CONF),
-        (r'"\$SSH -f \$\{SSHD_CONF\} -p \$SSH_PORT"', '"$SSH -f ${SSHD_CONF} -p $SSH_PORT `listen_address`"'),
     ])
     # rootfs2.bz keeps its name, which the updater knows, and is xz inside
     change(os.path.join(init, 'mountall'), [

@@ -18,8 +18,12 @@ stop()
 }
 
 [ -x $NSCD ] || exit 0
-stop nscd $NSCD
-stop nslcd $NSLCD
+# daemon_mgr takes long even for what does not run, and SMB waits for this
+if [ -f $CONF ]; then
+	stop nscd $NSCD
+	stop nslcd $NSLCD
+	/bin/rm -f $CONF
+fi
 
 modules=""
 [ -f /var/lock/subsys/winbind ] && modules="winbind"

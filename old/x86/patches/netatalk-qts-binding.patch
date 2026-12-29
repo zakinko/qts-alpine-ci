@@ -1,0 +1,28 @@
+"Service Binding" of QTS, which the afpd of QNAP asked getbindaddr about: a
+connection to an address that the service may not use is closed at once.
+Needs files/qts_binding.h.
+
+--- a/libatalk/dsi/dsi_tcp.c
++++ b/libatalk/dsi/dsi_tcp.c
+@@ -45,6 +45,8 @@
+ #include <atalk/util.h>
+ #include <atalk/errchk.h>
+ 
++#include "qts_binding.h"
++
+ #define min(a,b)  ((a) < (b) ? (a) : (b))
+ 
+ #ifndef DSI_TCPMAXPEND
+@@ -237,6 +239,12 @@
+         }
+     }
+ #endif /* TCPWRAP */
++
++    if (dsi->socket >= 0 && !qts_binding_allows_fd("NETATALK", dsi->socket)) {
++        close(dsi->socket);
++        errno = ECONNREFUSED;
++        dsi->socket = -1;
++    }
+ 
+     if (dsi->socket < 0) {
+         return -1;

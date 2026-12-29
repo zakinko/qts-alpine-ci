@@ -6,7 +6,8 @@ set -e
 V=10.6p2
 cd /src
 rm -rf openssh-$V; tar xzf openssh-$V.tar.gz; cd openssh-$V
-for p in rlimit-sandbox-on-linux qts-admin qts-connlog disable-forwarding-by-default sshd-flavor disable-fzero-call-used-regs-used-on-ppc64le; do
+cp ../qts_binding.h .
+for p in rlimit-sandbox-on-linux qts-admin qts-connlog qts-binding disable-forwarding-by-default sshd-flavor disable-fzero-call-used-regs-used-on-ppc64le; do
 	patch -p1 < ../$p.patch
 done
 autoreconf
