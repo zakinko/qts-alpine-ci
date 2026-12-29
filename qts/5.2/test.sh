@@ -301,6 +301,7 @@ services
 splice
 restart
 services
-sh "$here/ldap.sh" "$vm" "$password" || fail "LDAP"
+http=$PORT smb=$((PORT + 2)) afp=$((PORT + 7)) shell=$((PORT + 9)) \
+    sh "$here/../ldap.sh" "$vm" tester "$password" || fail "LDAP"
 say "LDAP"
 say "all passed"

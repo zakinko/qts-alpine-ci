@@ -13,16 +13,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 W=$1 kind=${2:-alpine}
 vm=$W/vm/$kind
 http=18080 https=18443 smb=18445 web=18081 ftp=18021 ssh=18022 nfs=18049 mountd=18030
+afp=18548
 shell=18191 files=18200
 . "$here/../vm.sh"
 . "$here/../client.sh"
+. "$here/more.sh"
 . "$here/../model/model"
 
 boot()
 {
 	: > "$vm/console.log"
 	forward=
-	for p in $http:8080 $https:443 $smb:445 $web:80 $ftp:21 $ssh:22 $nfs:2049 $mountd:30000; do
+	for p in $http:8080 $https:443 $smb:445 $web:80 $ftp:21 $ssh:22 $nfs:2049 $mountd:30000 $afp:548; do
 		forward="$forward,hostfwd=tcp:127.0.0.1:${p%:*}-:${p#*:}"
 	done
 	disk=format=raw,if=none,cache=unsafe,discard=unmap,detect-zeroes=unmap
@@ -104,6 +106,7 @@ update
 down 1800 /sbin/reboot
 boot
 services
+more
 down 1800 /sbin/reboot
 boot
 services

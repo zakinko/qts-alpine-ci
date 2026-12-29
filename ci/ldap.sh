@@ -1,17 +1,19 @@
 #!/bin/sh
 #
-# ldap.sh W PASSWORD: the users of an LDAP server
+# ldap.sh W USER PASSWORD: the users of an LDAP server
 #
-# On the runner, called by test.sh with the NAS running.  slapd runs here, and
+# On the runner, called by test.sh with the NAS running.  USER is an
+# administrator.  $http, $smb, $afp and $shell are the ports of this machine
+# that lead to the page, SMB, AFP and the shell of the NAS; with $ftp the test
+# has FTP in it too.  slapd runs here, and
 # the NAS reaches it as 10.0.2.2.  The NAS is told with the request of the page
-# "domain security".  Then: does the NAS know the users, and do SMB and AFP take
-# the right password and no other?  At the end LDAP is switched off again.
+# "domain security".  Then: does the NAS know the users, and do SMB, AFP
+# and FTP take the right password and no other?  At the end LDAP is switched off again.
 
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-W=$1 tester=$2
-smb=$((PORT + 2)) afp=$((PORT + 7)) shell=$((PORT + 9))
-U=http://127.0.0.1:$PORT/cgi-bin
+W=$1 user=$2 password=$3
+U=http://127.0.0.1:$http/cgi-bin
 B=dc=q,dc=test
 out=$W/ldap
 export LDAPTLS_REQCERT=never
@@ -24,7 +26,7 @@ fail()
 
 guest()
 {
-	python3 -I "$here/../guest.py" $shell "$1"
+	python3 -I "$here/guest.py" "$shell" "$1"
 }
 
 # known USER: does the NAS know it?  The id of the firmware asks libnss_ldap,
@@ -49,8 +51,8 @@ wait_for()
 # The request can take longer than Apache waits for it.
 request()
 {
-	encoded=$(printf %s "$tester" | openssl base64 -A)
-	sid=$(curl -s -m 300 --data-urlencode user=tester \
+	encoded=$(printf %s "$password" | openssl base64 -A)
+	sid=$(curl -s -m 300 --data-urlencode "user=$user" \
 	    --data-urlencode "pwd=$encoded" $U/authLogin.cgi | tr -d '\n' |
 	    sed -n 's/.*<authSid><!\[CDATA\[\([a-z0-9]*\)\].*/\1/p')
 	[ -n "$sid" ] || fail "no login"
@@ -70,15 +72,32 @@ idle()
 smb_login()
 {
 	(umask 077; printf 'username=%s\npassword=%s\n' "$1" "$2" > "$out/auth")
-	smbclient '//127.0.0.1/IPC$' -p $smb -A "$out/auth" -m SMB3 -t 120 \
+	smbclient '//127.0.0.1/IPC$' -p "$smb" -A "$out/auth" -m SMB3 -t 120 \
 	    --client-protection=sign -c quit > "$out/smb" 2>&1
 }
 
 afp_login()
 {
-	timeout 300 python3 -I "$here/../../old/419/vm/afptest.py" 127.0.0.1 \
-	    $afp "$1" "$2" Public > "$out/afp" 2>&1 || :
+	timeout 300 python3 -I "$here/../old/419/vm/afptest.py" 127.0.0.1 \
+	    "$afp" "$1" "$2" Public > "$out/afp" 2>&1 || :
 	grep -q '^login: 0$' "$out/afp"
+}
+
+ftp_login()
+{
+	[ -n "${ftp:-}" ] || return 0
+	timeout 300 python3 -I -c 'import ftplib, sys
+f = ftplib.FTP()
+f.connect("127.0.0.1", int(sys.argv[1]), 250)
+f.login(sys.argv[2], sys.argv[3])' "$ftp" "$1" "$2" > "$out/ftp" 2>&1
+}
+
+# all_take USER PASSWORD
+all_take()
+{
+	smb_login "$1" "$2" || fail "SMB: $1"
+	afp_login "$1" "$2" || fail "AFP: $1"
+	ftp_login "$1" "$2" || fail "FTP: $1"
 }
 
 unit()
@@ -162,7 +181,7 @@ trap 'sudo kill "$(sudo cat "$out/pid")"' EXIT
 # AFP is off after the setup
 echo '/sbin/setcfg Appletalk Enable TRUE; /etc/init.d/atalk.sh restart > /dev/null 2>&1' |
     guest 1200 || :
-wait_for "AFP" afp_login tester "$tester"
+wait_for "AFP" afp_login "$user" "$password"
 grep '^status' "$out/afp"
 grep -q 'came back: True' "$out/afp" || fail "AFP does not give the data back"
 echo "AFP: written and read"
@@ -190,17 +209,18 @@ echo "the users are known, and one that is not there is not"
 
 wait_for "SMB takes lu1" smb_login lu1 'p w%1'
 wait_for "AFP takes lu1" afp_login lu1 'p w%1'
-smb_login lu2 secret2 || fail "SMB: lu2"
-afp_login lu2 secret2 || fail "AFP: lu2"
+all_take lu2 secret2
 for bad in lu2:wrong lu2: nobodyx:secret2 "lu1:p w"; do
 	! smb_login "${bad%%:*}" "${bad#*:}" || fail "SMB takes $bad"
 	! afp_login "${bad%%:*}" "${bad#*:}" || fail "AFP takes $bad"
+	[ -z "${ftp:-}" ] || ! ftp_login "${bad%%:*}" "${bad#*:}" ||
+	    fail "FTP takes $bad"
 done
 # the refusals were not because the servers had gone
-smb_login lu2 secret2 && afp_login lu2 secret2 || fail "lu2, after the refusals"
-echo "SMB and AFP take the right password; not a wrong one, an empty one or an unknown user"
+all_take lu2 secret2
+echo "SMB, AFP${ftp:+ and FTP} take the right password; not a wrong one, an empty one or an unknown user"
 
 request disableldap -d domform=0
 ! known lu1 || fail "lu1 is known without LDAP"
-wait_for "SMB takes tester again" smb_login tester "$tester"
+wait_for "SMB takes $user again" smb_login "$user" "$password"
 echo "LDAP is off again"
