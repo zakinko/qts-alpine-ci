@@ -64,15 +64,57 @@ try()
 	return $rc
 }
 
+# What the kernel has asked rpc.mountd and rpc.idmapd, and what they said, while
+# a mount with version $1 waits.  A line with "#" has no answer or an old one.
+# There are the names of the test and 127.0.0.1 in it, and no other address.
+waiting()
+{
+	echo "== while it waits for a mount with $1"
+	/sbin/mount.nfs 127.0.0.1:/$share /root/nfs/m \
+	    -o rw,vers=$1,soft,timeo=300,retrans=3 2> err &
+	pid=$!
+	sleep 25
+	grep -E '^(rpc|proc4|proc4ops)' /proc/net/rpc/nfsd | cut -d' ' -f1-12
+	for p in /proc/[0-9]*; do
+		case $(cat $p/comm 2> /dev/null) in
+		nfsd|nfsd4*|lockd|mount.nfs*|rpc.*|nfsv4*|kworker*nfs*)
+			echo "$(cat $p/comm) $(cat $p/wchan)" ;;
+		esac
+	done | sort | uniq -c
+	for c in auth.unix.ip nfsd.export nfsd.fh nfs4.idtoname nfs4.nametoid; do
+		echo "-- $c"
+		grep -E "127\.0\.0\.1|$share|NFSv=4|^#|localdomain|root|admin" \
+		    /proc/net/rpc/$c/content | head -n 12 | cut -c 1-200
+	done
+	wait $pid && { echo "it was mounted"; umount /root/nfs/m; }
+	cat err
+}
+
+# the same with an rpc.idmapd that says what it does
+idmapd()
+{
+	kill $(pidof rpc.idmapd)
+	sleep 1
+	/usr/sbin/rpc.idmapd -f -vvv > idmapd.log 2>&1 &
+	idmapd=$!
+	sleep 5
+	waiting $1
+	kill $idmapd
+	echo "-- rpc.idmapd"
+	head -n 30 idmapd.log | cut -c 1-160
+	/usr/sbin/rpc.idmapd
+}
+
 status=0
+tries=6
 for v in 3 4; do
 	i=0
 	until try $v; do
 		i=$((i + 1))
-		[ $i -lt 20 ] || { echo "NFS $v fails: $(cat err)"; status=1; break; }
-		sleep 10
+		[ $i -lt $tries ] || { echo "NFS $v fails: $(cat err)"; status=1; break; }
+		sleep 25
 	done
-	[ $i -ge 20 ] || echo "NFS $v: written and read"
+	[ $i -ge $tries ] || echo "NFS $v: written and read"
 done
 if [ $status != 0 ]; then
 	echo "== what the server has"
@@ -80,7 +122,10 @@ if [ $status != 0 ]; then
 		echo "$key: $(/sbin/getcfg NFS $key -d none)"
 	done
 	cat /proc/fs/nfsd/versions /proc/fs/nfsd/threads
-	grep -o "^\"*/share[^ ]*$share\"*.*" /etc/exports
+	grep -E "NFSv=4|$share" /etc/exports
+	for v in 4 4.0 4.1; do waiting $v; done
+	idmapd 4
+	dmesg | grep -i 'nfs\|rpc' | grep -vE '([0-9]{1,3}\.){3}' | tail -n 12 | cut -c 1-160
 	for name in rpc.mountd rpc.idmapd rpc.statd portmap; do
 		echo "$name: $(pidof $name | wc -w) of them"
 	done
