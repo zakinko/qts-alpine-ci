@@ -1,0 +1,30 @@
+# FreeType for the gd of PHP: no demos (they want X11), no brotli and bzip2.
+pkgname=freetype
+pkgver=2.14.3
+pkgrel=0
+pkgdesc="TrueType font rendering library"
+url="https://www.freetype.org/"
+arch="all"
+license="FTL OR GPL-2.0-or-later"
+options="!check"
+makedepends_host="libpng-dev zlib-dev"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://download.savannah.gnu.org/releases/freetype/freetype-$pkgver.tar.xz"
+
+build() {
+	./configure --build=$CBUILD --host=$CHOST --prefix=/usr \
+		--enable-freetype-config --disable-static \
+		--with-png=yes --with-zlib=yes \
+		--with-brotli=no --with-bzip2=no --with-harfbuzz=no
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -r "$pkgdir"/usr/share/man
+}
+
+sha512sums="
+43de86ea70b4b47f6efaae67f3440f65a24ffac29dc6d11203a9764e4f1a749ce1ba7645acd23525220b3ba12ddad8687b962b9f1254e2c0a86070854e85d5a0  freetype-2.14.3.tar.xz
+"

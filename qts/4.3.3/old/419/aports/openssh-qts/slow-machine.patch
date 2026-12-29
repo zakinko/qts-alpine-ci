@@ -1,0 +1,14 @@
+On the TS-419 (ARMv5) the programs of QTS need seconds to start: up to 3 were
+measured, so 4 are too few.
+
+--- a/auth.c
++++ b/auth.c
+@@ -101,7 +101,7 @@
+ 	size_t i;
+ 
+ 	for (i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+-		snprintf(cmd, sizeof(cmd), "/alp/bin/busybox timeout -k 1 4 "
++		snprintf(cmd, sizeof(cmd), "/alp/bin/busybox timeout -k 1 30 "
+ 		    "/sbin/user_expiry -C %s -u %lu >/dev/null 2>&1",
+ 		    checks[i], (unsigned long)pw->pw_uid);
+ 		if (system(cmd) != 0) {

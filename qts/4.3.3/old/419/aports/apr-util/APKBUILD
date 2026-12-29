@@ -1,0 +1,46 @@
+# APR-util with expat and OpenSSL, without databases and LDAP.
+pkgname=apr-util
+pkgver=1.6.5
+pkgrel=0
+pkgdesc="The Apache Portable Runtime Utility Library"
+url="https://apr.apache.org/"
+arch="all"
+license="Apache-2.0"
+options="!check"
+depends_dev="apr-dev expat-dev openssl-dev"
+makedepends_host="$depends_dev"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://archive.apache.org/dist/apr/apr-util-$pkgver.tar.bz2"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--with-apr="$CBUILDROOT"/usr/bin/apr-1-config \
+		--with-crypto \
+		--with-openssl="$CBUILDROOT"/usr \
+		--with-expat="$CBUILDROOT"/usr \
+		--without-gdbm \
+		--without-ldap \
+		--without-mysql \
+		--without-pgsql \
+		--without-sqlite2 \
+		--without-sqlite3
+	# the rules of APR name its libtool where it is on the target
+	sed -i "s,/usr/share/build-1,$CBUILDROOT/usr/share/build-1," \
+	    build/rules.mk
+	# to link again at install takes the libraries of the build machine
+	find . -name libtool -exec sed -i 's/need_relink=yes/need_relink=no/' {} +
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -f "$pkgdir"/usr/lib/*.exp
+}
+
+sha512sums="
+98ac53dd0c7d9d43a9afcc04443a237dee56b166e154435f231c461c40a23f1b67e63efd3eeb8737b7e5ebc4b620a5a9d9255b9a7bba644007506901bb4231b8  apr-util-1.6.5.tar.bz2
+"

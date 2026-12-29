@@ -1,0 +1,35 @@
+# libuuid of util-linux, for rpc.mountd.
+pkgname=libuuid
+pkgver=2.42.4
+pkgrel=0
+pkgdesc="DCE compatible Universally Unique Identifier library"
+url="https://git.kernel.org/cgit/utils/util-linux/util-linux.git"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+makedepends_host="linux-headers"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://www.kernel.org/pub/linux/utils/util-linux/v${pkgver%.*}/util-linux-$pkgver.tar.xz"
+builddir="$srcdir/util-linux-$pkgver"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--libdir=/usr/lib \
+		--disable-all-programs \
+		--enable-libuuid \
+		--disable-nls \
+		--disable-static
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/share
+}
+sha512sums="
+3aea9ebd835b353e0c73356f0e4543ba4c3ad448e4f50a386c35cfaac81cbf45425b1a6c7552ed5673580acf2b58f8af2792f5b3019ffe478edd77c7ebf444dc  util-linux-2.42.4.tar.xz
+"

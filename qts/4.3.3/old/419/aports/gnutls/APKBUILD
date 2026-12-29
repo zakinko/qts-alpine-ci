@@ -1,0 +1,43 @@
+# GnuTLS with what Samba needs of it: ciphers and hashes.
+pkgname=gnutls
+pkgver=3.8.14
+pkgrel=0
+pkgdesc="TLS protocol implementation"
+url="https://www.gnutls.org/"
+arch="all"
+license="LGPL-2.1-or-later"
+options="!check"
+makedepends_host="libtasn1-dev libunistring-dev nettle-dev gmp-dev zlib-dev
+	linux-headers"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://www.gnupg.org/ftp/gcrypt/gnutls/v${pkgver%.*}/gnutls-$pkgver.tar.xz"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--disable-static \
+		--disable-doc \
+		--disable-tests \
+		--disable-tools \
+		--disable-cxx \
+		--disable-nls \
+		--disable-ktls \
+		--without-p11-kit \
+		--without-idn \
+		--without-brotli \
+		--without-zstd \
+		--without-tpm2 \
+		--without-tpm
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+sha512sums="
+d28911cb6176ada9d90e5611f065d8a56744cc63771ca73a0544f4cf07eb4e33c6c07debd3ef471ffe8fa0fbf327ff8393a998c95c64ddae788514adc5d8f266  gnutls-3.8.14.tar.xz
+"

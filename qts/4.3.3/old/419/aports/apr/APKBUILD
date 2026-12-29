@@ -1,0 +1,59 @@
+# APR, built with a cross compiler: the answers that configure finds by running
+# programs are given here.  They are those of Linux 3.4 on ARMv5 with musl.
+pkgname=apr
+pkgver=1.7.6
+pkgrel=0
+pkgdesc="The Apache Portable Runtime"
+url="https://apr.apache.org/"
+arch="all"
+license="Apache-2.0"
+options="!check"
+depends_dev=""
+subpackages="$pkgname-dev"
+source="https://archive.apache.org/dist/apr/apr-$pkgver.tar.bz2"
+
+build() {
+	ac_cv_file__dev_zero=yes \
+	ac_cv_func_setpgrp_void=yes \
+	ac_cv_mmap__dev_zero=yes \
+	ac_cv_o_nonblock_inherited=no \
+	ac_cv_sizeof_struct_iovec=8 \
+	ac_cv_strerror_r_rc_int=yes \
+	ac_cv_struct_rlimit=yes \
+	apr_cv_epoll=yes \
+	apr_cv_epoll_create1=yes \
+	apr_cv_dup3=yes \
+	apr_cv_accept4=yes \
+	apr_cv_sock_cloexec=yes \
+	apr_cv_gai_addrconfig=yes \
+	apr_cv_mutex_recursive=yes \
+	apr_cv_mutex_robust_shared=no \
+	apr_cv_process_shared_works=yes \
+	apr_cv_pthreads_lib=-lpthread \
+	apr_cv_tcp_nodelay_with_cork=yes \
+	apr_cv_type_rwlock_t=yes \
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--datadir=/usr/share \
+		--disable-nonportable-atomics \
+		--with-devrandom=/dev/urandom
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+}
+
+dev() {
+	default_dev
+	# the rules and the libtool script, which others build with
+	mkdir -p "$subpkgdir"/usr/share
+	[ ! -d "$pkgdir"/usr/share/build-1 ] ||
+	    mv "$pkgdir"/usr/share/build-1 "$subpkgdir"/usr/share/
+}
+
+sha512sums="
+629b60680d1244641828019db903a1b199e8a19c8f27a5132b93faacb381ce561f88463345ab019258f1f1e8cfdf8aa986ac815153a8e7e04a22b3932f9fedd2  apr-1.7.6.tar.bz2
+"

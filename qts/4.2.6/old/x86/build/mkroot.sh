@@ -10,7 +10,7 @@ set -e
 PKGS="alpine-baselayout busybox bash coreutils tar bzip2 xz gzip unzip rsync wget curl iproute2-minimal
 	openssl stunnel ethtool lsof screen inotify-tools ca-certificates-bundle
 	grep sed acl attr zip libjpeg-turbo-utils libqrencode-tools
-	acl-libs bstring db iniparser libevent libgcrypt
+	acl-libs bstring db iniparser libatomic libevent libgcrypt
 	nfs-utils rpcbind radvd libdaemon expat libintl nss-pam-ldapd"
 [ "$1" != packages ] || { echo $PKGS; exit; }
 [ $# = 4 ] || { echo "usage: $0 OFFICIAL ALPINE OWN OUT" >&2; exit 1; }
@@ -95,8 +95,9 @@ for p in zip unzip cjpeg djpeg jpegtran qrencode; do link /alp/usr/bin/$p usr/lo
 cp -a "$own/netatalk/alp" "$t/"
 rm -rf "$t/alp/usr/include" "$t/alp/usr/share" "$t/alp/usr/lib/pkgconfig" "$t/alp/usr/lib/netatalk/uams_dhx_"* "$t/alp/usr/lib/netatalk/uams_dhx.so" \
 	"$t/alp/usr/lib/netatalk/uams_passwd.so" "$t/alp/usr/lib/netatalk/uams_clrtxt.so"
-python3 -I "$h/take.py" "$a" "$t" $(python3 -I "$h/take.py" -n "$t/alp/usr/lib" "$a" \
+libs=$(python3 -I "$h/take.py" -n "$t/alp/usr/lib" "$a" \
 	"$t"/alp/usr/sbin/afpd "$t"/alp/usr/sbin/cnid_* "$t"/alp/usr/bin/dbd "$t"/alp/usr/lib/libatalk.so)
+python3 -I "$h/take.py" "$a" "$t" $libs
 for p in afpd cnid_metad cnid_dbd; do link /alp/usr/sbin/$p usr/local/sbin/$p; done
 link /alp/usr/bin/dbd usr/local/sbin/dbd
 rm "$t"/usr/local/etc/netatalk/uams/*
@@ -134,8 +135,9 @@ install -m 755 "$own/nscd/ldap_pass" "$t/alp/usr/bin/"
 ln -s /usr/local/samba/lib/libnss_winbind.so.2 "$t/alp/usr/lib/libnss_winbind.so.2"
 # Bonjour
 for p in sbin/avahi-daemon lib/libavahi-common.so.3 lib/libavahi-core.so.7; do cp -L "$own/avahi/alp/usr/$p" "$t/alp/usr/$p"; done
-python3 -I "$h/take.py" "$a" "$t" $(python3 -I "$h/take.py" -n "$t/alp/usr/lib" "$a" \
+libs=$(python3 -I "$h/take.py" -n "$t/alp/usr/lib" "$a" \
 	"$t/alp/usr/sbin/avahi-daemon" "$t"/alp/usr/lib/libavahi-*.so.*)
+python3 -I "$h/take.py" "$a" "$t" $libs
 rm "$t/usr/sbin/mDNSResponderPosix"; cp "$h/../wrappers/mDNSResponderPosix" "$t/usr/sbin/"
 chmod 755 "$t/usr/sbin/mDNSResponderPosix"
 # gpg stays: the licence library of QTS checks that it is the one of QNAP

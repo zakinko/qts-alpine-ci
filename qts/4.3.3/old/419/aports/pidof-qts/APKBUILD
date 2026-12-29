@@ -1,0 +1,23 @@
+# The pidof of old/x86/pidof, which looks at the names that the kernel has.
+pkgname=pidof-qts
+pkgver=1
+pkgrel=0
+pkgdesc="pidof that answers as the one of QTS"
+url="https://alpinelinux.org/"
+arch="all"
+license="custom"
+options="!check !fhs"
+source="pidof.c"
+
+build() {
+	$CC $CFLAGS -Wall -Wextra -Wconversion -Wshadow -Werror $LDFLAGS \
+	    -o pidof "$srcdir"/pidof.c
+}
+
+package() {
+	install -Dm755 pidof "$pkgdir"/alp/bin/pidof
+}
+
+sha512sums="
+34cbc7edefeeb34e05ac60ff3b001b4aa4288f8dd07f306133724107b58eb5c204e59e7557ec4ba53594e6f62c002d8c256f0002d308f8f77b69265545017ae4  pidof.c
+"

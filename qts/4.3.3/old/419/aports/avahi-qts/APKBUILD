@@ -1,0 +1,66 @@
+# avahi-daemon of Alpine alone, without D-Bus and GLib, that runs as guest: QTS
+# has no user avahi, and one in /etc/passwd would show up among the users.
+pkgname=avahi-qts
+pkgver=0.9_rc5
+pkgrel=0
+pkgdesc="Bonjour for QTS"
+url="https://www.avahi.org/"
+arch="all"
+license="LGPL-2.1-or-later"
+options="!check !fhs"
+makedepends_build="autoconf automake libtool gettext-dev xz"
+makedepends_host="expat-dev libcap-dev libdaemon-dev"
+makedepends="$makedepends_build $makedepends_host"
+source="https://github.com/avahi/avahi/archive/refs/tags/v${pkgver/_/-}.tar.gz"
+builddir="$srcdir/avahi-${pkgver/_/-}/"
+
+prepare() {
+	default_prepare
+	autoreconf -if
+}
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconfdir=/etc \
+		--localstatedir=/var \
+		--runstatedir=/run \
+		--with-distro=none \
+		--with-avahi-user=guest \
+		--with-avahi-group=guest \
+		--disable-nls \
+		--disable-autoipd \
+		--disable-dbus \
+		--disable-glib \
+		--disable-gobject \
+		--disable-introspection \
+		--disable-libevent \
+		--disable-qt3 \
+		--disable-qt4 \
+		--disable-qt5 \
+		--disable-gtk \
+		--disable-gtk3 \
+		--disable-libsystemd \
+		--disable-mono \
+		--disable-monodoc \
+		--disable-doxygen-doc \
+		--disable-python \
+		--disable-gdbm \
+		--disable-dbm \
+		--disable-manpages \
+		--disable-xmltoman \
+		--disable-static
+	# it would link again at install, with the libraries of this machine
+	find . -name libtool -exec sed -i 's/need_relink=yes/need_relink=no/' {} +
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/share
+}
+sha512sums="
+8afe102be275b9714a920c5bd31ea7e317c54574385ff38cac8ffbb9bf5cbdd0110a2df8439aefdffb4711c257f86494517b1dd27da3a5d5ff623808634b523d  v0.9-rc5.tar.gz
+"

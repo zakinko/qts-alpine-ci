@@ -1,0 +1,13 @@
+ci/qts/binfmt.sh
+ci/qts/programs.sh
+old/419/aports
+old/419/build/overlay.sh
+old/419/build/packages.sh
+old/419/build/pk.sh
+old/419/build/setup.sh
+old/419/patches
+old/x86/ftp
+old/x86/nfs
+old/x86/ntlm
+old/x86/patches
+old/x86/pidof

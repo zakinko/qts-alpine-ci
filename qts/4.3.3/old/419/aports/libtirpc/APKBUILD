@@ -1,0 +1,35 @@
+# TI-RPC without Kerberos.
+pkgname=libtirpc
+pkgver=1.3.5
+pkgrel=0
+pkgdesc="Transport Independent RPC library"
+url="https://sourceforge.net/projects/libtirpc"
+arch="all"
+license="BSD-3-Clause"
+options="!check"
+depends_dev="bsd-compat-headers"
+makedepends_host="$depends_dev linux-headers"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://sourceforge.net/projects/libtirpc/files/libtirpc/$pkgver/libtirpc-$pkgver.tar.bz2
+	gcc15.patch"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--sysconf=/etc \
+		--disable-static \
+		--disable-gssapi
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -r "$pkgdir"/usr/share/man
+}
+sha512sums="
+c80a953671c5692294efe7425e41c7f12bd4c430f473f9ea71883168cb4a69111f0018122bd0e7982e18f4576e45d4977ce0790743382faae006c446813d2a4f  libtirpc-1.3.5.tar.bz2
+6d4d95cb5e0c1a9944edd1260e61b43c98c43ea2e0c8ca3656347f387f3ab842e8029982afced98b3f123e3a957ee237b95eaf2f5fe1079f18da176700026470  gcc15.patch
+"

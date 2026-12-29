@@ -1,0 +1,31 @@
+# libxslt for the xsl of PHP, without the crypto functions of EXSLT.
+pkgname=libxslt
+pkgver=1.1.43
+pkgrel=0
+pkgdesc="XML stylesheet transformation library"
+url="https://gitlab.gnome.org/GNOME/libxslt/-/wikis/home"
+arch="all"
+license="X11"
+options="!check"
+makedepends_host="libxml2-dev"
+makedepends="$makedepends_host"
+subpackages="$pkgname-dev"
+source="https://download.gnome.org/sources/libxslt/${pkgver%.*}/libxslt-$pkgver.tar.xz"
+
+build() {
+	LIBXML_CFLAGS="-I$CBUILDROOT/usr/include/libxml2" LIBXML_LIBS=-lxml2 \
+	./configure --build=$CBUILD --host=$CHOST --prefix=/usr \
+		--with-python=no --with-crypto=no --disable-static
+	# to link again at install takes the libraries of the build machine
+	find . -name libtool -exec sed -i 's/need_relink=yes/need_relink=no/' {} +
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/share
+}
+
+sha512sums="
+96110b0397a8f5791f489127574e2143845feb61bea0581d7b7e3c1101fd0718483bae81a7ce417b971bd678293bfd95daddad0dadd3e256c87d41a69faed85a  libxslt-1.1.43.tar.xz
+"

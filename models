@@ -1,4 +1,5 @@
-# MODEL REPOSITORY QTS of the models that have a test
+# MODEL REPOSITORY QTS of the models that are built
+ts419 qnap-armel-qts 4.3.3
 ts431k qnap-armv7-qts 5.2
 ts439 qnap-x86-qts 4.2.6
 ts459 qnap-x86_64-qts 4.2.6

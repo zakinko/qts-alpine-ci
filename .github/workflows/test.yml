@@ -36,8 +36,8 @@ jobs:
     # needs nothing of QNAP but, once a week, the list of its firmware
     name: ${{ inputs.model }}, what is built from source
     runs-on: ubuntu-24.04
-    # Samba, for an ARM, with clang
-    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || contains('ts439 ts459', inputs.model) && 60 || 15 }}
+    # ts431k: Samba for an ARM; ts419: the compiler and all packages, for ARMv5
+    timeout-minutes: ${{ inputs.model == 'ts431k' && 90 || inputs.model == 'ts419' && 350 || contains('ts439 ts459', inputs.model) && 60 || 15 }}
     outputs:
       firmware: ${{ steps.firmware.outputs.list }}
       key: ${{ steps.key.outputs.key }}
@@ -68,8 +68,9 @@ jobs:
         run: |
           cd "$SRC"
           what='opens the firmware, there is no test yet'
-          if [ -f ci/qts/test.sh ]; then
-            what='build and test'
+          if [ -f ci/qts/build.sh ]; then
+            what='build, there is no test yet'
+            [ ! -f ci/qts/test.sh ] || what='build and test'
             echo "key=$(cat ci/model/qts)-$(sh ci/key.sh)" >> "$GITHUB_OUTPUT"
           fi
           echo "what=$what" >> "$GITHUB_OUTPUT"
@@ -148,7 +149,13 @@ jobs:
         run: sh "$SRC/ci/alpine.sh" "$W" sh ci/qts/build.sh
       - name: test
         if: needs.programs.outputs.key
-        run: sh "$SRC/ci/qts/test.sh" "$W" ${{ inputs.official && 'official' || '' }}
+        run: |
+          if [ -f "$SRC/ci/qts/test.sh" ]; then
+            sh "$SRC/ci/qts/test.sh" "$W" ${{ inputs.official && 'official' || '' }}
+          else
+            echo "The image has been built. It has not been started: there is no test for this model yet." |
+                tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: remember that it has passed
         if: ${{ !inputs.official }}
         run: echo "${{ needs.programs.outputs.state }}" > passed

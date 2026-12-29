@@ -1,0 +1,85 @@
+# Apache for QTS 4.x: the program is called apache, it lives in
+# /usr/local/apache and reads /etc/config/apache/apache.conf, as the one of QTS.
+# The scripts of QTS ask "apache -V" for the MPM. With worker they run PHP in
+# php-fpm, which spares building PHP into Apache.
+pkgname=apache-qts
+pkgver=2.4.72
+_ext=8253b3b514838d281ff1bdb5d10b3dd5c91fda29
+pkgrel=0
+pkgdesc="Apache HTTP server in /usr/local/apache, for QTS"
+url="https://httpd.apache.org/"
+arch="all"
+license="Apache-2.0"
+options="!fhs !check"
+makedepends_host="apr-dev apr-util-dev expat-dev openssl-dev pcre2-dev zlib-dev"
+makedepends_build="chrpath perl"
+makedepends="$makedepends_build $makedepends_host"
+source="https://archive.apache.org/dist/httpd/httpd-$pkgver.tar.bz2
+	mod-auth-external-$_ext.tar.gz::https://github.com/phokz/mod-auth-external/archive/$_ext.tar.gz"
+builddir="$srcdir/httpd-$pkgver"
+
+build() {
+	# apr-1-config finds out by its path that this is a cross build
+	sed "s,^prefix=.*,prefix=$CBUILDROOT/usr," \
+	    "$CBUILDROOT"/usr/bin/apu-1-config > "$srcdir"/apu-1-config
+	chmod 755 "$srcdir"/apu-1-config
+	sed "s,^prefix=.*,prefix=$CBUILDROOT/usr," \
+	    "$CBUILDROOT"/usr/bin/pcre2-config > "$srcdir"/pcre2-config
+	chmod 755 "$srcdir"/pcre2-config
+
+	# gen_test_char runs while building. The web server of the settings and
+	# WebDAV run as admin (uid 0), as in QTS; without BIG_SECURITY_HOLE
+	# Apache does not start such a configuration.
+	CC_FOR_BUILD=gcc \
+	CPPFLAGS="$CPPFLAGS -DBIG_SECURITY_HOLE" \
+	ap_cv_void_ptr_lt_long=no \
+	PCRE_CONFIG="$srcdir"/pcre2-config \
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr/local/apache \
+		--bindir=/usr/local/apache/bin \
+		--sbindir=/usr/local/apache/bin \
+		--libexecdir=/usr/local/apache/modules \
+		--sysconfdir=/etc/config/apache \
+		--with-program-name=apache \
+		--with-apr="$CBUILDROOT"/usr/bin/apr-1-config \
+		--with-apr-util="$srcdir"/apu-1-config \
+		--with-ssl="$CBUILDROOT"/usr \
+		--with-z="$CBUILDROOT"/usr \
+		--enable-so \
+		--enable-mods-shared=all \
+		--enable-ssl \
+		--enable-dav \
+		--enable-dav-fs \
+		--enable-dav-lock \
+		--enable-cgi \
+		--disable-suexec \
+		--disable-http2 \
+		--disable-brotli \
+		--disable-ldap \
+		--disable-lua \
+		--with-mpm=worker
+	make
+}
+
+package() {
+	local p="$pkgdir"/usr/local/apache m
+	make -j1 DESTDIR="$pkgdir" install
+	for m in authnz_external authz_unixgroup; do
+		$CC $CFLAGS $CPPFLAGS -D_GNU_SOURCE -DUSE_POSIX_GRP -fPIC -shared $LDFLAGS -I"$p"/include \
+		    -I"$CBUILDROOT"/usr/include/apr-1 -o "$p"/modules/mod_$m.so \
+		    "$srcdir"/mod-auth-external-$_ext/mod_$m/mod_$m.c
+	done
+	mkdir -p "$p"/conf
+	mv "$pkgdir"/etc/config/apache/mime.types "$pkgdir"/etc/config/apache/magic "$p"/conf/
+	rm -rf "$pkgdir"/etc "$p"/include "$p"/man "$p"/manual "$p"/htdocs "$p"/build \
+	    "$p"/cgi-bin "$p"/bin/apxs "$p"/bin/envvars* "$p"/bin/apachectl "$p"/bin/dbmmanage
+	# the path of the libraries of the build
+	find "$p"/bin -type f -exec chrpath -d {} +
+}
+
+sha512sums="
+c5f9e8b7e6c3c7ea79125ded7c6b45398fa55193d417266be71dbf5309622a6198e3412e4d83c3a2a72b474bf4e16b4e29fa7e9753406bde845873a45f0502a7  httpd-2.4.72.tar.bz2
+d96a9e97fa94d00e991edffee83311b6c224a3c05c88470d64da6e72429ff5af26fc19cee6d05d0ec06bd6b70e06d6db4be8fbf700e71a7cb483bd11a1dfba85  mod-auth-external-8253b3b514838d281ff1bdb5d10b3dd5c91fda29.tar.gz
+"

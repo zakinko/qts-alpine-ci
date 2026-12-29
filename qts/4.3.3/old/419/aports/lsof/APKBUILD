@@ -1,0 +1,31 @@
+# lsof, built with a cross compiler.
+pkgname=lsof
+pkgver=4.99.7
+pkgrel=0
+pkgdesc="LiSt Open Files"
+url="https://github.com/lsof-org/lsof"
+arch="all"
+license="lsof"
+options="!check"
+makedepends_build="bash perl"
+makedepends_host="linux-headers"
+makedepends="$makedepends_build $makedepends_host"
+source="https://github.com/lsof-org/lsof/archive/$pkgver/lsof-$pkgver.tar.gz
+	hassecurity.patch"
+
+build() {
+	# LSOF_VSTR: the version of the kernel, not that of the build host
+	LSOF_CC="$CC" LSOF_AR="$CHOST-ar cr" LSOF_RANLIB=$CHOST-ranlib LSOF_VSTR=3.4.6 \
+	LSOF_INCLUDE="$CBUILDROOT"/usr/include \
+	./Configure -n linux
+	make CC="$CC"
+}
+
+package() {
+	install -Dm755 lsof "$pkgdir"/usr/bin/lsof
+}
+
+sha512sums="
+02888ffd9984aeffeec8868956cb49f9553e5e6c6b907b29c885282432efc05631c44e76be19598c3cdf3ebffac38d284c6e9c1594c0459058dea14ca7d00699  lsof-4.99.7.tar.gz
+379c24df3bcad88bd35c2d9331064312e9faa0e6426479b3e3d3edd377860007ba3af2a0b4b0b998f0146bfd7d067dc4ee7d6f32a6f5e352afc875f6298ab1c2  hassecurity.patch
+"

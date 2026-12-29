@@ -1,0 +1,52 @@
+# The few of coreutils that do more than their applets of busybox, without
+# OpenSSL, which would not fit into the flash, and without utmps.
+pkgname=coreutils
+pkgver=9.11
+pkgrel=0
+pkgdesc="The basic file, shell and text manipulation utilities"
+url="https://www.gnu.org/software/coreutils/"
+arch="all"
+license="GPL-3.0-or-later"
+options="!check"
+makedepends_build="bash perl"
+makedepends_host="acl-dev attr-dev linux-headers"
+makedepends="$makedepends_build $makedepends_host"
+source="https://ftp.gnu.org/gnu/coreutils/coreutils-$pkgver.tar.xz
+	0001-all-set-proc-self-comm-to-the-program-name-in-the-si.patch"
+
+_progs="cat cp date du id split"
+
+build() {
+	# the others only take room in the flash
+	local no="$(sh build-aux/gen-lists-of-programs.sh --list-progs |
+	    grep -vxF "$(printf '%s\n' $_progs)" | tr '\n' ',')"
+	# Thumb code is smaller; GCC has no protection of the stack like this for it
+	CFLAGS="${CFLAGS/-fstack-clash-protection/} -mthumb"
+	# see the APKBUILD of Alpine about statvfs
+	fu_cv_sys_stat_statvfs=n \
+	CONFIG_SHELL=/bin/bash \
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--bindir=/bin \
+		--disable-nls \
+		--enable-single-binary=symlinks \
+		--enable-no-install-program="${no%,}" \
+		--without-openssl \
+		--without-libgmp \
+		--without-selinux
+	make
+}
+
+package() {
+	install -Dm755 src/coreutils "$pkgdir"/bin/coreutils
+	for i in $_progs; do
+		ln -s coreutils "$pkgdir"/bin/$i
+	done
+}
+
+sha512sums="
+73f4192747ab793fd29cccafeda35c499a11800830227ea4d26b00afb2c496dd69cb493005691d0f62a168beea6b55c1e28e82b6cf795e7370f9d53d13555410  coreutils-9.11.tar.xz
+06b1a0771060b82e35a4f131430c68d53769d81aaa17b0ee30a6c4d1c118db9b4f3414f23f4599835f0801d1ab68d6ae6c4ac6d11e00dabd63b14e6f63802cb4  0001-all-set-proc-self-comm-to-the-program-name-in-the-si.patch
+"

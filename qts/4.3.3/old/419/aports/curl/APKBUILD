@@ -1,0 +1,44 @@
+# curl with OpenSSL and zlib only.
+pkgname=curl
+pkgver=8.24.0
+pkgrel=0
+pkgdesc="URL retrieval utility and library"
+url="https://curl.se/"
+arch="all"
+license="curl"
+options="!check"
+makedepends_host="openssl-dev zlib-dev"
+makedepends_build="perl"
+makedepends="$makedepends_build $makedepends_host"
+subpackages="$pkgname-dev"
+source="https://curl.se/download/curl-$pkgver.tar.xz"
+
+build() {
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=/usr \
+		--enable-ipv6 \
+		--disable-static \
+		--with-openssl \
+		--with-zlib \
+		--with-ca-bundle=/alp/etc/ca-certificates.crt \
+		--disable-ldap \
+		--disable-manual \
+		--without-brotli \
+		--without-libidn2 \
+		--without-libpsl \
+		--without-libssh2 \
+		--without-nghttp2 \
+		--without-zstd
+	make
+}
+
+package() {
+	make DESTDIR="$pkgdir" install
+	rm -rf "$pkgdir"/usr/share
+}
+
+sha512sums="
+531973c6eaaa93bb8951c8f8a9e625eead002f729fa4a9cc6dd1d57f11df1f3c4e9f24d6c494e122a876034248dce4817b67c724ac429b44707225afd30da52c  curl-8.24.0.tar.xz
+"

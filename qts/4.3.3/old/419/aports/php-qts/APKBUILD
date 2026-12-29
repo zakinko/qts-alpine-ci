@@ -1,0 +1,102 @@
+# PHP 8.3 for QTS 4.3.3: php, php-cgi and php-fpm in /usr/local/apache/bin,
+# which run the scripts of QTS and of the user's web folder.
+#
+# Only what the php.d/ext.ini of QTS named is built, without mysql, mcrypt,
+# wddx and xmlrpc (gone from PHP 8) and without imap and gettext, which no
+# script of QTS calls.  ICU, Avif and the other databases are left out for
+# space.
+pkgname=php-qts
+pkgver=8.3.38
+pkgrel=0
+pkgdesc="PHP in /usr/local/apache, for QTS"
+url="https://www.php.net/"
+arch="all"
+license="PHP-3.01 BSD-3-Clause LGPL-2.0-or-later MIT Zend-2.0"
+options="!fhs !check"
+makedepends_host="curl-dev freetype-dev libjpeg-turbo-dev libpng-dev libxml2-dev
+	libxslt-dev libzip-dev oniguruma-dev openldap-dev openssl-dev pcre2-dev
+	linux-headers sqlite-dev zlib-dev"
+makedepends_build="autoconf bison re2c"
+makedepends="$makedepends_build $makedepends_host"
+source="https://www.php.net/distributions/php-$pkgver.tar.xz"
+builddir="$srcdir/php-$pkgver"
+
+build() {
+	local p=/usr/local/apache
+
+	# The compiler of arm*, as in the APKBUILD of php83.
+	export CFLAGS="${CFLAGS/-Os/-O2}"
+	export CFLAGS="${CFLAGS/-fstack-clash-protection}"
+	# What configure cannot run it guesses, for a 64 bit glibc.  These are the
+	# answers in php_config.h of php83-dev of Alpine armhf.
+	sed -i -e 's/cookie_io_functions_use_off64_t=yes/cookie_io_functions_use_off64_t=no/' \
+	    -e 's/ICONV_BROKEN_IGNORE 0/ICONV_BROKEN_IGNORE 1/' configure
+	# The library of Alpine is musl: its iconv is in libc and is not GNU's.
+	EXTENSION_DIR=$p/modules \
+	php_cv_iconv_errno=yes \
+	php_cv_sizeof_intmax_t=8 \
+	php_cv_sizeof_ptrdiff_t=4 \
+	php_cv_sizeof_ssize_t=4 \
+	ac_cv_pread=yes \
+	ac_cv_pwrite=yes \
+	ac_cv_func_getaddrinfo=yes \
+	./configure \
+		--build=$CBUILD \
+		--host=$CHOST \
+		--prefix=$p \
+		--sysconfdir=/etc/config \
+		--localstatedir=/var \
+		--mandir=$p/man \
+		--with-config-file-path=/etc/config \
+		--with-config-file-scan-dir=/etc/config/php.d \
+		--with-layout=GNU \
+		--disable-rpath \
+		--enable-fpm \
+		--enable-cgi \
+		--disable-phpdbg \
+		--without-pear \
+		--without-readline \
+		--with-external-pcre --without-pcre-jit \
+		--with-libxml \
+		--with-zlib \
+		--enable-bcmath=shared \
+		--enable-calendar=shared \
+		--with-curl=shared \
+		--enable-dba=shared \
+		--enable-exif=shared \
+		--enable-fileinfo=shared \
+		--enable-ftp=shared \
+		--enable-gd=shared --with-freetype --with-jpeg --disable-gd-jis-conv \
+		--with-iconv=shared \
+		--with-ldap=shared,"$CBUILDROOT"/usr \
+		--enable-mbstring=shared \
+		--with-mysqli=shared --with-mysql-sock=/tmp/mysql.sock \
+		--enable-mysqlnd=shared \
+		--enable-opcache=shared --disable-opcache-jit \
+		--with-openssl=shared \
+		--enable-pcntl=shared \
+		--enable-pdo=shared \
+		--with-pdo-mysql=shared,mysqlnd \
+		--with-pdo-sqlite=shared \
+		--enable-session=shared \
+		--enable-shmop=shared \
+		--enable-soap=shared \
+		--enable-sockets=shared \
+		--with-sqlite3=shared \
+		--with-xsl=shared \
+		--with-zip=shared
+	make
+}
+
+package() {
+	local p="$pkgdir"/usr/local/apache
+
+	make -j1 INSTALL_ROOT="$pkgdir" install-cli install-cgi install-fpm install-modules
+	mv "$p"/sbin/php-fpm "$p"/bin/
+	rm -rf "$pkgdir"/etc "$pkgdir"/var "$p"/sbin "$p"/man "$p"/share "$p"/include
+	find "$p"/modules -name '*.a' -delete
+}
+
+sha512sums="
+a5e9283cd237d2c2802de216adf7be6d9d57e59658cddf6095d0d8ebc848d6793886983eb988cc39bb192d36f37c9c7b34808209aea56cbeb65cbea6ca881098  php-8.3.38.tar.xz
+"

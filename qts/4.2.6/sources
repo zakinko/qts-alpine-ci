@@ -2,7 +2,15 @@ ci/qts/aport.sh
 ci/qts/programs.sh
 old/419/patches/musl
 old/x86/aports
-old/x86/build
+old/x86/build/avahi.sh
+old/x86/build/bash.sh
+old/x86/build/mountd.sh
+old/x86/build/muslb.sh
+old/x86/build/netatalk.sh
+old/x86/build/ossh.sh
+old/x86/build/pidof.sh
+old/x86/build/rpcbind.sh
+old/x86/build/tar.sh
 old/x86/ftp
 old/x86/nfs
 old/x86/ntlm
