@@ -7,7 +7,7 @@
 
 set -eu
 apk add -q autoconf automake bison build-base clang flex gettext-dev libtool \
-    lld llvm meson ninja-is-really-ninja perl-parse-yapp pkgconf python3 \
+    lld llvm meson perl-parse-yapp pkgconf python3 \
     qemu-arm rpcgen
 sh old/x31/build/packages.sh $W/ar dev > /dev/null
 sh old/x31/build/musl.sh $W/ldmusl $W/ar

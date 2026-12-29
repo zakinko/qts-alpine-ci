@@ -1,0 +1,44 @@
+#!/alp/bin/busybox sh
+# nslcd-qts: nslcd with the settings that QTS writes for libnss_ldap.
+# That library is one of glibc.  The programs of musl ask nslcd, see
+# restart_nscd in nsswitch.sh.
+in=/etc/config/nss_ldap.conf
+out=/etc/nslcd.conf
+pass=/alp/usr/bin/ldap_pass
+run=/var/run/nslcd
+
+umask 077
+[ -s $in ] || exit 1
+/alp/bin/busybox mkdir -p $run
+/alp/bin/busybox awk '
+function part(map,	a) {
+	split(value, a, "?")
+	if (a[1] != "")
+		print "base", map, a[1]
+	if (a[2] ~ /^(one|sub|base)$/)
+		print "scope", map, a[2]
+}
+BEGIN {
+	print "threads 2"
+	# QTS lets a name have letters of any language
+	print "validnames /^[^:,\\/]+$/i"
+	print "log syslog error"
+}
+{
+	sub(/[ \t\r]+$/, "")
+	value = $0
+	sub(/^[^ \t]+[ \t]+/, "", value)
+}
+NF < 2 { next }
+$1 ~ /^(uri|base|ssl|bind_timelimit|tls_cacertfile|nss_initgroups_ignoreusers)$/
+$1 == "tls_checkpeer" { print "tls_reqcert", (value == "no" ? "never" : "demand") }
+# the password belongs to this name
+$1 == "rootbinddn" { print "binddn", value }
+$1 == "nss_base_passwd" { part("passwd") }
+$1 == "nss_base_shadow" { part("shadow") }
+$1 == "nss_base_group" { part("group") }
+' $in > $out || exit 1
+if p=$($pass 2>/dev/null) && [ -n "$p" ]; then
+	printf 'bindpw %s\n' "$p" >> $out
+fi
+exec /alp/usr/sbin/nslcd "$@"
